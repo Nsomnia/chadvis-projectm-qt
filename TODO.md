@@ -1114,10 +1114,18 @@ Q_INVOKABLE audit, T0406 path-helper dedupe; T0358/T0359 QML lanes still need a 
       `CHADVIS_SOURCE_DIR` and asserts exactly the canonical set). Verified:
       378/378 build, `lint-qml.sh` clean (1374 baseline unchanged), `TestRecorder
       -> 0`, `unit_tests` status 0, ctest 33/33, audit OK. STATUS/T0124.log.
-      **Discovered (not yet filed):** T0124's body describes aspect-ratio presets
+      **Discovered, filed as T0477:** T0124's body describes aspect-ratio presets
       (9:16/4:5/1:1) and a claim that projectM aspect correction is never
-      exercised at 9:16 — a distinct concern from encoder presets, with no
-      matching TODO item. Needs an owner/product decision before any code.
+      exercised at 9:16 — a distinct concern from encoder presets.
+
+- [ ] T0477 **Aspect-ratio presets (9:16/4:5/1:1) and projectM aspect correction at tall sizes** (`src/recorder/`, `src/visualizer/`, `src/qml/panels/settings/RecordingSettings.qml`) #feature
+      Split out of T0124's body during its 2026-11-12 audit: the 9:16/4:5/1:1
+      presets and the claim that projectM aspect correction is never exercised at
+      9:16 are a distinct concern from encoder presets. Shipping a non-16:9 video
+      needs (a) a product decision on which ratios ship, (b) verified
+      letterbox/crop behaviour in the projectM render path at that size, and (c)
+      ratio options in RecordingSettings. Needs an owner/product decision before
+      any code; no speculative presets.
 
 - [ ] T0125 Poster-frame export (`RenderTarget.cpp`, `FrameGrabber.cpp`) #feature
       `RenderTarget` reads pixels from framebuffer 0. `FrameGrabber::flipImage` is row-flip for `QImage`.
