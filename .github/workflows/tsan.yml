@@ -77,10 +77,13 @@
 
 name: tsan
 
+# DISPATCH ONLY, AND DELIBERATELY SO.
+#   Same reason as asan.yml: a cold instrumented build of the whole project, on
+#   every push and every pull request, for a lane that reports rather than
+#   gates. Nothing waited on it, so nothing lost anything when it stopped
+#   running unattended. Run it by hand on a concurrency change:
+#     gh workflow run tsan.yml --ref <branch>
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:

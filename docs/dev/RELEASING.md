@@ -26,7 +26,7 @@ or publishing. The thing that produces binaries is GitHub Actions, driven by
 release.sh
   ├── refuses a dirty tree or a HEAD that is not origin/main
   ├── refuses an empty CHANGELOG [Unreleased] section
-  ├── waits for the `build` and `windows` gate runs at that exact SHA
+  ├── dispatches the `build` and `windows` gates at that exact SHA and waits for them
   ├── dispatches release.yml with tag + ref (the commit is pinned)
   ├── waits for the run
   └── verifies all three assets are attached
@@ -54,7 +54,10 @@ the refusals below:
    finished, user-visible changes — not one half-done item and not an empty
    section. The script refuses an empty section for exactly this reason.
 2. **The gate is green at that exact commit.** `build` and `windows` passed on
-   the pushed `HEAD`, and `guards` passed. "It compiled on my machine" is not
+   the pushed `HEAD` — neither runs on a push any more (every workflow is
+   dispatch-only, see `AGENTS.md` §CI), so `release.sh` dispatches both itself
+   and waits for the runs it started — and `guards` passed when it was
+   dispatched by hand. "It compiled on my machine" is not
    this; a local build has no gate record.
 3. **The tag kind is deliberate.** `vX.Y.Z` only for a real release that is
    allowed to be "Latest"; anything that might still move is

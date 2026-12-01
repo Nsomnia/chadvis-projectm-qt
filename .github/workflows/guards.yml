@@ -14,10 +14,16 @@
 
 name: guards
 
+# DISPATCH ONLY, AND DELIBERATELY SO.
+#   Twenty seconds per run, but it ran on every push and every pull request
+#   alongside four jobs that each cost minutes, and this repository's run count
+#   reached four figures that way. The same six checks are scripts/ on the
+#   machine that is editing -- check-workflows.py, check-safe-tests.py,
+#   check-thread-handoffs.py, check-endpoints.py, check-test-asserts.py,
+#   check-integration-fresh.py -- so CI here is only for the questions that
+#   need GitHub's own answer:
+#     gh workflow run guards.yml --ref <branch>
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:

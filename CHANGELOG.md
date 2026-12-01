@@ -154,6 +154,23 @@ This is the canonical changelog for ChadVis. It follows [Keep a Changelog](https
   Reconfigures reuse an already-extracted pack, so the fast build loop stays offline-capable.
   (T0089, T0389)
 
+### Changed
+
+- **CI is dispatch-only: nothing runs on a push or on a pull request.** `guards`,
+  `build`, `asan`, `tsan` and `windows` now carry `on: workflow_dispatch` and nothing else. Five
+  lanes on every push to `main` and on every pull request — three of them full Qt builds, a
+  Windows job with a cold vcpkg cache, and two instrumented builds — is how this repository reached
+  four figures of workflow runs nobody had asked for, spent against a free Actions allowance.
+  `windows.yml` keeps `workflow_call`, because `release.yml` calls it, and `release.yml` keeps its
+  `v*` tag trigger, so publishing is unchanged. `scripts/release.sh` now **dispatches** the
+  `build` and `windows` gates itself before releasing and waits for the runs it started, instead
+  of waiting for a push to have triggered them, so a release still cannot ship a commit the gate
+  never built. `dependabot-automerge.yml` is gone: with no pull-request checks there is nothing
+  for it to wait on, and it would have failed on every bump. `.github/dependabot.yml` is parked at
+  `open-pull-requests-limit: 0` so it opens no pull requests; Dependabot security alerts are
+  unaffected and cost no minutes. To run a lane by hand:
+  `gh workflow run build.yml --ref main`, or Actions > the workflow > Run workflow.
+
 ## [1.3.0] — 2026-11-10
 
 ### Added

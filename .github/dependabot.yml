@@ -24,12 +24,26 @@
 #   (c) vcpkg/conan manifests. None of those is dependabot, and (b)/(c) are
 #   build-system work outside this file.
 #
+# WHY IT OPENS NOTHING TODAY (open-pull-requests-limit: 0)
+#   A Dependabot pull request used to arrive weekly, and each one started the
+#   full set of CI lanes -- the required gate, both sanitizers and Windows --
+#   against a free Actions allowance. That trade is backwards: a version bump is
+#   worth nothing until something builds it, and nothing builds it now. See the
+#   dispatch-only `on:` blocks under .github/workflows/ for the policy.
+#   So the ecosystem is parked rather than deleted: the scope below is still
+#   correct, and re-enabling it is one number plus one CI trigger.
+#     * to resume: raise `open-pull-requests-limit` to 5, and put back a
+#       trigger the gate can run on (or accept that bumps merge untested);
+#     * Dependabot SECURITY alerts are unaffected by this file -- turn them on
+#       in Settings > Code security and quality, where they cost no minutes.
+#
 # HOW TO VERIFY IT IS LIVE (rather than a template again)
 #   After this is merged, the repository's Dependabot tab on GitHub must show
 #   the `github-actions` ecosystem with real versions, and Settings > Code
 #   security and quality > Dependabot alerts must be enabled. An empty list,
 #   or a list showing `actions/checkout` pinned to nothing, means the ecosystem
-#   or directory is wrong again.
+#   or directory is wrong again. With the limit at 0, the tab listing the
+#   ecosystem while opening no PRs is the expected state.
 #   Locally, the file parses as:
 #     ruby -ryaml -e 'YAML.load_file(%q(.github/dependabot.yml))'
 #   (PyYAML is not installed for this box's system python, so the older
@@ -46,7 +60,9 @@ updates:
       day: "monday"
       time: "06:00"
       timezone: "Etc/UTC"
-    open-pull-requests-limit: 5
+    # 0 opens no pull requests at all. See the header: the lanes are
+    # dispatch-only, so a bump would arrive unbuilt.
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "github-actions"

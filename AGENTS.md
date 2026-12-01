@@ -145,10 +145,21 @@ clang-format -i <files>                  # root .clang-format
 Workflows: `guards.yml` (fast repository guards, no Qt), `build.yml` (Ubuntu
 GCC/Clang and macOS: build, QML lint, headless gate), `windows.yml` (Release +
 `windeployqt` artifact), `asan.yml` and `tsan.yml` (sanitizer lanes), `release.yml`
-(only through `scripts/release.sh`), `dependabot-automerge.yml`.
+(only through `scripts/release.sh`).
 
+- **Every lane is dispatch-only.** No workflow runs on a push or a pull request:
+  five lanes per commit, three of them full Qt builds, is how this repository
+  reached four figures of workflow runs against a free Actions allowance.
+  `windows.yml` is also `workflow_call`, because `release.yml` calls it, and
+  `release.yml` keeps its tag trigger. Dispatch a lane by hand with
+  `gh workflow run <file> --ref main`, or Actions > the workflow > Run workflow.
 - Inspect a workflow before dispatching it; only dispatch ones that support
   `workflow_dispatch`.
+- `./scripts/release.sh` dispatches the `build` and `windows` gates itself and
+  waits for them, so a release still cannot ship an unbuilt commit.
+- Do not put `push:` or `pull_request:` back in a workflow to "keep the gate
+  honest". Decide that the minutes are affordable first, and record it in
+  `CHANGELOG.md`.
 - Never hide a failing gate with `continue-on-error`. A dispatched run is not a
   successful run — inspect jobs, logs and artifacts.
 - Repeated YAML keys can parse locally and still be rejected by GitHub; run

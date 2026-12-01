@@ -21,10 +21,13 @@
 
 name: windows
 
+# DISPATCH ONLY, EXCEPT FOR A RELEASE.
+#   This job used to run on every push to main and every pull request, and a
+#   cold vcpkg cache makes it the slowest of the five lanes. `workflow_call`
+#   stays: release.yml calls it, so a release still ships exactly the bundle
+#   this gate proves. Everything else is by hand:
+#     gh workflow run windows.yml --ref main
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
   # Called by release.yml so a release ships the same Windows bundle this gate
   # proves. No inputs and no secrets: the artifact name is the contract.
@@ -32,7 +35,7 @@ on:
 
 concurrency:
   # `github.workflow` is the CALLER's name when this is reusable, so a release
-  # dispatch and a push gate never cancel each other.
+  # call and a manual dispatch never cancel each other.
   group: windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 

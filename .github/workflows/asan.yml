@@ -45,10 +45,15 @@
 
 name: asan
 
+# DISPATCH ONLY, AND DELIBERATELY SO.
+#   This lane cold-builds the whole project instrumented, which is the most
+#   expensive thing in the repository, and it used to do that on every push and
+#   every pull request. It reports rather than gates -- every step below is
+#   continue-on-error and the verdict lands in the run summary -- so nothing
+#   was blocked by it stopping unattended. Run it by hand on the change that
+#   deserves it:
+#     gh workflow run asan.yml --ref <branch>
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:

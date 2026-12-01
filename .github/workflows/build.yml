@@ -51,13 +51,22 @@
 
 name: build
 
+# DISPATCH ONLY, AND DELIBERATELY SO.
+#   This gate used to run on every push to main and on every pull request.
+#   Across the five lanes that meant every commit cost five runs, three of them
+#   full Qt builds, and the repository reached four figures of workflow runs
+#   nobody had asked for -- spent against a free Actions allowance. Manual is
+#   the policy now:
+#     gh workflow run build.yml --ref main      # the whole matrix, by CLI
+#     Actions tab > build > Run workflow        # the same, by hand
+#   ./scripts/release.sh dispatches this gate itself and waits for it, so a
+#   release still cannot ship a commit this gate never built. Put `push:` or
+#   `pull_request:` back only after deciding, out loud, that the minutes are
+#   worth it.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
-# One run per ref. A newer push supersedes an in-flight run for the same ref,
+# One run per ref. A newer run supersedes an in-flight run for the same ref,
 # which is most of the value: nobody wants to wait out three queued Qt builds.
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}

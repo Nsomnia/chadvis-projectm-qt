@@ -172,10 +172,20 @@ run_for_sha() {
 
 wait_for_gate() {
   local wf="$1" deadline=$(( $(date +%s) + GATE_TIMEOUT )) id status conclusion
+  # The gates are dispatch-only (see the `on:` block in each workflow), so a
+  # freshly pushed SHA has no run of its own and waiting would spend the whole
+  # timeout to say so. Start one: HEAD is already proved to be origin/$BRANCH
+  # above, so a dispatch on the branch runs at exactly $SHA -- which is the
+  # same run the push used to create, just asked for on purpose.
+  if [ -z "$(run_for_sha "$wf")" ]; then
+    note "no $wf run for $(git rev-parse --short HEAD); dispatching it"
+    gh workflow run "$wf" --ref "$BRANCH" \
+      || die "could not dispatch $wf. Check that the workflow still supports workflow_dispatch."
+  fi
   while :; do
     read -r id status conclusion <<< "$(run_for_sha "$wf")" || true
     if [ -z "${id:-}" ]; then
-      [ "$(date +%s)" -lt "$deadline" ] || die "no $wf run for $SHA after ${GATE_TIMEOUT}s. Push triggers it; if the push predates this SHA, wait or re-run the workflow."
+      [ "$(date +%s)" -lt "$deadline" ] || die "no $wf run for $SHA after ${GATE_TIMEOUT}s, though one was dispatched. Check https://github.com/$REPO/actions/workflows/$wf"
       note "waiting for a $wf run to appear for $(git rev-parse --short HEAD)"
       sleep 20; continue
     fi
