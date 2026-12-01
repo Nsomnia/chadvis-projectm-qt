@@ -15,18 +15,20 @@ second.
 
 Layout: `src/` (`audio`, `core`, `lyrics`, `qml`, `qml_bridge`, `recorder`, `suno`,
 `ui`, `util`, `visualizer`), `tests/` (`unit`, `integration`, `support`), `cmake/`
-(all build logic), `scripts/` (dev tooling), `docs/`, `config/default.toml`.
+(all build logic), `scripts/` (dev tooling), `docs/`, `config/default.toml`,
+`STATUS/` (task claims and logs, written by `scripts/task.sh`).
 
 ## Authoritative documents
 
 | Topic | Owner |
 | --- | --- |
-| Work queue, priorities | `TODO.md`; leases and marks via `./scripts/task.sh help` |
+| Work queue, priorities | `TODO.md` (long detail in `docs/backlog/TXXXX.md`); claims, marks and `audit` via `./scripts/task.sh` |
 | Change history | `CHANGELOG.md` (`[Unreleased]`), `docs/CHANGELOG_LEGACY.md` |
 | Docs index | `docs/README.md` |
 | Architecture, invariants | `docs/dev/ARCHITECTURE.md`, `docs/dev/INVARIANTS.md` |
 | Testing, manual QA | `docs/dev/TESTING.md`, `docs/dev/manual-qa.md` |
 | Dependencies | `docs/dev/DEPENDENCIES.md` |
+| Contributor conventions | `docs/dev/CONTRIBUTING.md` |
 | Release | `docs/dev/RELEASING.md` |
 | Agent skills | `docs/dev/SKILLS.md` |
 | Suno API research | `docs/suno_api/README.md`; capture kit `docs/suno_api/capture/README.md` |
@@ -118,9 +120,10 @@ clang-format -i <files>                  # root .clang-format
 
 ## Code conventions
 
-- C++23, enforced at configure time. Qt6 + Qt Quick/QML. CMake + Ninja. CPM for
-  source dependencies; projectM discovery in `cmake/FindProjectM4.cmake`. SQLite for
-  persistent local data.
+- C++23, enforced at configure time with toolchain floors (GCC 13, Clang 16,
+  AppleClang 15, MSVC 19.29) in `cmake/Compiler.cmake`. Qt 6.8+ (CI pins 6.8.3) +
+  Qt Quick/QML. CMake + Ninja. CPM for source dependencies; projectM discovery in
+  `cmake/FindProjectM4.cmake`. SQLite for persistent local data.
 - Expected failures return `vc::Result<T>` or `std::expected` (the tree is migrating
   from the former). Reserve exceptions for genuinely exceptional paths; never swallow
   remote API, database, file, FFmpeg, audio-device or threading errors silently.
@@ -145,7 +148,8 @@ clang-format -i <files>                  # root .clang-format
 Workflows: `guards.yml` (fast repository guards, no Qt), `build.yml` (Ubuntu
 GCC/Clang and macOS: build, QML lint, headless gate), `windows.yml` (Release +
 `windeployqt` artifact), `asan.yml` and `tsan.yml` (sanitizer lanes), `release.yml`
-(only through `scripts/release.sh`).
+(only through `scripts/release.sh`), `antigravity-agent.yml` (app-driven mobile
+agent bridge, not a gate).
 
 - **Every lane is dispatch-only.** No workflow runs on a push or a pull request:
   five lanes per commit, three of them full Qt builds, is how this repository
@@ -210,8 +214,10 @@ commit. Never weaken release safeguards to make a release pass.
 
 `.opencode/skills/<name>/SKILL.md` is canonical and the directory name must match the
 frontmatter `name`. `.claude/skills` and `.workbuddy-ai/skills` are symlinks to it, so
-edit only the canonical copy; Kilo reads `.kilo/rules/*.md`. No loose Markdown at the
-skills root, no trailing spaces in directory names. Inventory: `docs/dev/SKILLS.md`.
+edit only the canonical copy; Kilo reads `.kilo/rules/*.md`. The `.kilo/skills/<name>`
+links are relative targets that currently resolve to nothing — read `.opencode/skills`
+directly. No loose Markdown at the skills root, no trailing spaces in directory names.
+Inventory: `docs/dev/SKILLS.md`.
 
 ## Communication
 
