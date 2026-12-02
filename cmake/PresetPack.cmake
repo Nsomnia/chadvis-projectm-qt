@@ -1,4 +1,4 @@
-# PresetPack.cmake -- the visualizer's preset library.
+# PresetPack.cmake - the visualizer's preset library.
 #
 # projectM ships no presets. Without a pack the canvas can only ever draw
 # projectM's own built-in idle preset, which makes the renderer and therefore

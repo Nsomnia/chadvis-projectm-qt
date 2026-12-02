@@ -351,6 +351,18 @@ Finished work moves to [`CHANGELOG.md`](CHANGELOG.md) + [`docs/dev/TODO-archive.
 - [-] T0354 **Link time: `mold` can't help on macOS, `ld64.lld` can** (`build.sh`, `TargetSetup.cmake`) #perf
       `mold` is ELF-only. Old claim "245 s vs 228 s" unreproducible: paired benchmark 2026-11-08 on this box (same link line, 8 reps, `tests/unit/unit_tests`) medians 1.051 s Apple ld vs 1.051 s ld64.lld. Link is not the bottleneck (~1 s/link); the 31 redundant links are (T0453). No linker swap.
 
+- [x] T0500 **Delete remote branches already at parity with main** (`origin/dev/bleeding-edge`, `origin/docs/agents-md-rewrite`) #cleanup
+      Both branches had zero commits ahead of `origin/main`, so they were pure duplicates. Deleted via `git push origin --delete`. `agent/hy4free-extra-high-20261113T092029Z` was NOT merged: it carries T0461-T0464 bug fixes but is tangled with a large refactor that deletes `src/suno/lineage/*`, `src/lyrics/WhisperTranscriber.*`, and `src/qml_bridge/SunoLineageBridge.*`, plus conflicts in AGENTS.md/CHANGELOG.md/TODO.md/Sources.cmake. Left on remote; merge only after the refactor is reviewed slice-by-slice.
+
+- [x] T0501 **Fix non-standard CMake comment syntax in cmake/Lineage.cmake** (`cmake/Lineage.cmake`) #cleanup
+      The module header used `//` comments, but CMake only treats `#` as comments; every other cmake module uses `#`. Converted the header block to `#` and added a standard purpose/included-by/appends-to header. `cmake/PresetPack.cmake` header dash (`--` → `-`) matched the rest of the tree.
+
+- [ ] T0502 **C++ comment cleanup to Linux-kernel style** (`src/`) #cleanup
+      Comments are verbose and per-file inconsistent. Target: concise `//` comments that document WHY not WHAT, no token-wasting fluff. BLOCKED: no C++ toolchain (cmake/g++) available in this environment, so no change can be compile-verified. Do not touch comment-adjacent logic until a build can be run.
+
+- [ ] T0503 **Verify build on the user's desktop machine** (`build.sh`) #blocker
+      This cloud sandbox has no cmake, qmake, g++, ninja, or Qt6. All C++/CMake/QML changes made here are unverified. The user must run `./build.sh --fast`, `./build.sh --tests --test`, and the sanitizer lanes before trusting any source edit. Record results in STATUS/T0503.log.
+
 - [!] T0327 **Credential-store handoff is captured lambda across threads** (`SunoClient.cpp:267-335`) #risk-high
       TSan sees write+read with no edge 206 times. Handoff correct today but suppression is wrong — real race
       indistinguishable. Fix: parameterless queued call with mutex-guarded slot. Target: zero reports on
