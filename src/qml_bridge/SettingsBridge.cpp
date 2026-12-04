@@ -113,10 +113,8 @@ void SettingsBridge::scheduleAutoSave()
 
 QString SettingsBridge::version() const
 {
-    // Deliberately the same accessor the --version banner uses. CHADVIS_VERSION
-    // is forwarded by CMake from version.txt at the repository root, so the UI
-    // and the CLI cannot report different versions, and there is no second
-    // place for a version string to live.
+    // Same accessor the --version banner uses: CHADVIS_VERSION comes from
+    // version.txt via CMake, so UI and CLI cannot disagree.
     const std::string_view v = vc::Cli::version();
     return QString::fromUtf8(v.data(), static_cast<qsizetype>(v.size()));
 }
@@ -129,16 +127,14 @@ QString SettingsBridge::version() const
 // ═══════════════════════════════════════════════════════════
 // AUDIO DEVICE
 //
-// audioBufferSize and audioSampleRate come from the X-macro table above and
-// therefore cannot push themselves to the engine. Everything here is manual, for
-// the same reason sunoDownloadPath is.
+// audioBufferSize and audioSampleRate come from the X-macro table and cannot push
+// themselves to the engine, so everything here is manual.
 // ═══════════════════════════════════════════════════════════
 
 QString SettingsBridge::audioDevice() const
 {
-    // Via a const reference so a read does not mark the config dirty: the
-    // mutable Config::audio() accessor does, and a getter has no business
-    // changing state.
+    // Const reference: the mutable Config::audio() would mark the config dirty, and
+    // a getter must not change state.
     const vc::Config& config = vc::Config::instance();
     return QString::fromStdString(config.audio().device);
 }
@@ -150,19 +146,16 @@ void SettingsBridge::setAudioDevice(const QString& device)
     }
 
     if (!isSelectableAudioDevice(device)) {
-        // Refused rather than persisted. The combo can only produce names this
-        // platform reported, so reaching here means the list changed under the
-        // UI; storing the name anyway would persist a device that can never be
-        // opened. Emitted unconditionally so the combo's index binding snaps back
-        // to the value that is actually stored.
+        // Refused, not persisted: reaching here means the device list changed under
+        // the UI, and storing it would persist a device that can never open. Emit
+        // unconditionally so the combo snaps back to the stored value.
         setAudioError(QStringLiteral("Audio device \"%1\" is not available.").arg(device));
         emit audioDeviceChanged();
         return;
     }
 
-    // The combo's system-default row is a display label; what is persisted is
-    // the sentinel, so config.toml never carries UI wording and the value stays
-    // comparable across platforms and languages.
+    // The combo shows a label; the sentinel is what persists, so config.toml never
+    // carries UI wording.
     const QString stored =
         (device == kSystemDefaultLabel) ? defaultDeviceSentinel() : device;
     vc::Config::instance().audioMut().device = stored.toStdString();
@@ -189,9 +182,8 @@ void SettingsBridge::refreshAudioDeviceList()
                 &SettingsBridge::refreshAudioDeviceList);
     }
 
-    // Enumerated once: QMediaDevices::audioOutputs() is a platform query (CoreAudio
-    // enumerates every device), so calling it twice per refresh is a real cost on
-    // the settings panel's open path.
+    // Enumerated once: audioOutputs() is a platform query (CoreAudio walks every
+    // device), so a second call per refresh is real cost on the panel's open path.
     const auto outputs = QMediaDevices::audioOutputs();
 
     QStringList devices{kSystemDefaultLabel};
@@ -214,8 +206,8 @@ void SettingsBridge::updateAudioDeviceNotice()
 {
     QString notice;
     if (!m_audioDevicesAvailable) {
-        // No output at all: a combo listing only the system-default entry would
-        // look enabled and promise something that cannot happen.
+        // No output at all: a combo with only the default entry looks enabled and
+        // promises something impossible.
         notice = QStringLiteral("This system reports no audio output device.");
     } else if (!m_audioEngine) {
         notice = QStringLiteral(
@@ -330,9 +322,8 @@ void SettingsBridge::attachAudioEngine(vc::AudioEngine* engine)
                     m_audioOutputStatus = status;
                     emit audioOutputStatusChanged();
                 });
-        // Seeded, not just connected: an init-time failure happens before any
-        // QML exists, so connecting to a signal that already fired would leave
-        // the panel silent about exactly the case it exists to report.
+        // Seeded as well as connected: an init-time failure predates any QML, and
+        // connecting to an already-fired signal leaves the panel silent.
         const QString status = m_audioEngine->audioOutputStatus();
         if (!status.isEmpty() && m_audioOutputStatus != status) {
             m_audioOutputStatus = status;
@@ -390,12 +381,10 @@ void SettingsBridge::commitSunoCredential()
         return;
     }
 
-    // T0339: classify at the paste boundary. The old path sent EVERY pasted
-    // value to setCookie(), so a bare JWT was installed as a cookie header and
-    // a metadata-only string like "__client_uat=..." (no Clerk session cookie)
-    // looked like a credential. The stored-credential restore path already
-    // classifies; the paste path now agrees with it. The diagnostic is
-    // secret-free (no token/cookie value), so it is safe in the durable log.
+    // T0339: classify at the paste boundary. The old path sent every pasted value
+    // to setCookie(), so a bare JWT became a cookie header and a metadata string
+    // like "__client_uat=..." looked like a credential. The restore path already
+    // classified; this agrees with it. The diagnostic carries no secret.
     const auto classification = vc::suno::auth::classifyStoredCredential(m_sunoTokenCache);
     switch (classification.shape) {
         case vc::suno::auth::StoredCredentialShape::BearerToken:
@@ -494,11 +483,10 @@ void SettingsBridge::resetToDefaults()
 
 void SettingsBridge::setPerformancePreset(const QString& preset)
 {
-    // The audio buffer values are the engine's conversion window
-    // (vc::pcm::conversionWindow), not a device period, so they are stepped
-    // across the 4096-16384 range the window actually accepts. The old
-    // 2048/1024/512/256 ladder sat entirely below it: all four presets clamped
-    // to the same window, so the control did nothing at all in every one of them.
+    // These are the engine's conversion window (vc::pcm::conversionWindow), not a
+    // device period, so they step across the 4096-16384 range it accepts. The old
+    // 2048/1024/512/256 ladder sat below it and every preset clamped to the same
+    // window, so the control did nothing.
     if (preset == "Performance") {
         setVisualizerMeshX(32);
         setVisualizerMeshY(24);

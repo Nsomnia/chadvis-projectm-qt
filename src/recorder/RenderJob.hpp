@@ -1,101 +1,59 @@
 #pragma once
 /**
  * @file RenderJob.hpp
- * @file Purpose: the durable, versioned record of one render.
+ * The durable, versioned record of one render.
  *
- * @section Why a schema and not a serialization of the encoder structs
- * The reason this file exists is one sentence long: nothing in the tree records
- * that a finished output was 1800 frames at 60 fps from *these* presets, so
- * "render it at 4K instead" means re-rendering three minutes in real time. A
- * receipt only pays for that if it holds every input that determines the
- * output -- and a receipt built by dumping `EncoderSettings` field by field
- * would rot the moment that struct is reordered, renamed, or gains a knob
- * nobody wants in a sidecar.
+ * Nothing else in the tree records that an output was 1800 frames at 60 fps from
+ * *these* presets, so "redo it at 4K" means three real minutes. A receipt only
+ * helps if it holds every input that determines the output, which a dump of
+ * `EncoderSettings` would stop doing the moment that struct is reordered or gains
+ * a knob. So this is a schema: closed slug vocabularies, explicit required fields,
+ * and a version byte in a binary header. Two rules keep a first schema alive:
  *
- * So this is written as a **schema**: a closed vocabulary of slugs, explicit
- * required fields, and a version byte in the file header. The project's own
- * rule is the one that matters -- *the first schema wins forever* -- so the two
- * rules that make a first schema survivable are stated here and enforced by
- * `validate()` rather than left to a future reader's memory:
+ *  1. The vocabulary is frozen at v1 (`kVocabularies` is the complete legal set).
+ *     An unknown token fails `validate()` at enqueue, not at frame 10800. The
+ *     duplication with `EncoderSettings` is deliberate: the enum may move, the
+ *     schema may not, and slug -> enum is the worker's adapter job.
+ *  2. Minor bumps are additive only — never remove, rename, or change meaning.
+ *     That is what lets a reader ignore a newer minor.
  *
- *  1. **The vocabulary is frozen at schema v1.** `kVocabularies` below is the
- *     complete, closed set of legal tokens. An unknown token is a validation
- *     failure, refused at `enqueue()` rather than discovered at frame 10800.
- *     This is a deliberate duplication of knowledge that also lives in
- *     `EncoderSettings`: the enum may move, the schema may not, and the
- *     slug -> enum mapping is the render worker's one-time adapter job.
- *  2. **Minor bumps are additive only.** A minor bump may add a key or a
- *     vocabulary entry. It may never remove one, rename one, or change one's
- *     meaning. That is what makes `kSchemaMinor` tolerable to ignore.
+ * Version rule (header byte 1 is the major): a reader refuses any major it does
+ * not implement. A newer major with v1 defaults would silently fabricate a render
+ * — a v2 field meaning "burn in subtitles" would be dropped and the receipt would
+ * certify an output nobody asked for. An older major is refused too: v1 is the
+ * first version, so there is nothing to migrate. A newer minor is accepted and
+ * reported in `ReceiptDecode::minor`.
  *
- * @section The version rule, and why an unknown *newer* major is refused
- * The header's byte 1 is the schema major. A reader **refuses any major it does
- * not implement**, in both directions:
+ * The 8-byte header exists because pure TOML cannot version itself: `toml::table`
+ * is a sorted map, so no key reliably lands first, and a body whose version key
+ * was lost parses as a valid v1 job with every field defaulted. A TOML file also
+ * starts with `[` or whitespace, so it can never pass as a header — a stripped or
+ * TOML-only file fails as `BadMagic` instead of being half-believed.
  *
- *  - *Newer major* -> `ReceiptLoadStatus::UnsupportedVersion`. Reading a v2 file
- *    with v1 defaults does not produce a warning, it produces a **fabricated
- *    render**: a v2 file that added a field to mean "burn the subtitles in" would
- *    silently render without them, and the receipt would then certify an output
- *    the user never asked for. Refusing is the only honest answer.
- *  - *Older major* -> also refused. v1 is the first version, so there is nothing
- *    to migrate from, and "0" is not a legacy value to be papered over.
- *  - *Newer minor* -> **accepted**, and the excess is reported in
- *    `ReceiptDecode::minor` so the caller can log it. This is the forward-
- *    compatible half, and it is only sound because of rule 2 above.
+ * The body stays TOML: small, human-read when a render looks wrong, and no second
+ * parser needed — `writeReceipt` mirrors ConfigLoader's temp/flush/fsync/replace.
  *
- * Silently reading an unknown version as v1 is the specific corruption this
- * design exists to make impossible, so it is worth naming the two shapes it
- * takes in practice: a `value_or(kSchemaMajor)` on the version (every unknown
- * becomes "current"), and a body-only format with no version at all (a file
- * whose header was truncated parses as valid TOML with every field defaulted).
- * The 8-byte header defeats both, and `decodeReceipt()` is a pure function so a
- * test can hand it a truncated header and a bumped version byte directly.
+ * Header, little-endian, exactly `kReceiptHeaderBytes`:
  *
- * @section Why an 8-byte binary header in front of a TOML body
- * Measured against the alternative. A pure-TOML file cannot put a version
- * "on the first byte": `toml::table` is a sorted map, so key order is
- * alphabetical and no key reliably lands first; and putting `schema_version` in
- * the body gives two failure modes the header removes outright -- a body whose
- * version key was lost parses as a valid v1 job with every field defaulted, and
- * a v1 reader that used `value_or(1)` swallows a v2 file. An 8-byte header whose
- * byte 0 is a format tag makes both *structurally* impossible: a TOML file
- * starts with `[` or whitespace and can never be mistaken for a valid header,
- * so a header-stripped or TOML-only file is rejected as `BadMagic` rather than
- * half-believed.
- *
- * The body stays TOML on purpose. A receipt is small, is read by humans when a
- * render looks wrong, and must not need a second parser in the tree -- and
- * `ConfigLoader.cpp` already established write-temp / flush / fsync / atomic-
- * replace for exactly this kind of file, which `writeReceipt` mirrors.
- *
- * Header layout, little-endian, exactly `kReceiptHeaderBytes` long:
- *
- *   off 0 : u8  format tag        (kFormatTag)  -- the framing, not the schema
+ *   off 0 : u8  format tag        (kFormatTag)  -- framing, not schema
  *   off 1 : u8  schema major      (kSchemaMajor)
  *   off 2 : u8  schema minor      (kSchemaMinor)
  *   off 3 : u8  reserved, must be 0
- *   off 4 : u16 header bytes      (kReceiptHeaderBytes) -- a growth seam
+ *   off 4 : u16 header bytes      (kReceiptHeaderBytes) -- growth seam
  *   off 6 : u16 reserved, must be 0
  *   off 8 : TOML body, UTF-8
  *
- * @section Why the content hash exists but is not filled in automatically
- * `audioSha256` is what makes a receipt falsifiable: without it, a receipt read
- * back next to a *different* `audioPath` claims to describe a render it never
- * performed. It is empty-able, and empty means "not hashed", because hashing is
- * O(file bytes) -- a ten-job batch over ten 100 MB FLACs is a gigabyte of reads
- * before frame 0 -- so **the queue never hashes**. `sha256Hex()` is offered for a
- * caller who wants the guarantee and can afford it, and an empty field is an
- * honest absence rather than a fabricated value.
+ * `audioSha256` makes a receipt falsifiable (no hash means it could describe a
+ * render of a different file), but hashing is O(file bytes) — a ten-job batch over
+ * ten 100 MB FLACs is a gigabyte of reads before frame 0 — so the queue never
+ * hashes. Empty means "not hashed", an honest absence; `sha256Hex()` is there for
+ * a caller that wants the guarantee.
  *
- * @section Why `CompletedPartial` is its own state
- * A render that ends early can still leave a playable file, and that file must
- * never read as a success. `RenderState::CompletedPartial` is the whole reason
- * the batch summary can be honest: `VideoRecorderCore` distinguishes a stopped
- * recorder from a failed one, and a 40-second output from a 3-minute one is
- * exactly the "plausible-looking short file" failure this repo has already been
- * bitten by in the recorder's byte accounting. The receipt keeps both
- * `framesExpected` and `framesWritten` so the verdict is auditable after the
- * fact rather than trusted.
+ * `CompletedPartial` is its own state because an early stop still leaves a
+ * playable file that must never read as success: a 40-second output from a
+ * 3-minute job is the "plausible-looking short file" failure this repo has been
+ * bitten by. Keeping both `framesExpected` and `framesWritten` makes the verdict
+ * auditable after the fact.
  */
 
 #include "util/Types.hpp"
@@ -110,9 +68,7 @@
 
 namespace vc {
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Schema identity
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Schema identity ──
 
 /// Bumped only for a framing change to the header itself.
 inline constexpr u8 kFormatTag = 0x01;
@@ -120,22 +76,17 @@ inline constexpr u8 kFormatTag = 0x01;
 inline constexpr u32 kSchemaMajor = 1;
 /// Bumped for an additive change only. See rule 2 in the file header.
 inline constexpr u32 kSchemaMinor = 0;
-/// Fixed by `kFormatTag`; `header bytes` in the header exists so a future
-/// framing can extend the header and still be self-describing.
+/// Fixed by `kFormatTag`; the `header bytes` field lets a future framing extend
+/// the header and stay self-describing.
 inline constexpr usize kReceiptHeaderBytes = 8;
-/// Sidecar extension. Distinct from DownloadQueue's `.part`, because the two
-/// mean opposite things: `.part` is being written now, `.chadrjob` is what is
-/// left behind afterwards.
+/// Sidecar extension. Not DownloadQueue's `.part`: that is being written now,
+/// `.chadrjob` is what is left behind afterwards.
 inline constexpr const char* kReceiptSuffix = ".chadrjob";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// State machine
-// ─────────────────────────────────────────────────────────────────────────────
+// ── State machine ──
 
-/// Lifecycle of one render job.
-///
-/// Carried through signals as a plain `int`, exactly as `DownloadState` is, so
-/// a QML consumer needs no metatype registration.
+/// Lifecycle of one render job. Carried through signals as a plain `int`, as
+/// `DownloadState` is, so QML needs no metatype registration.
 enum class RenderState : u8 {
     /// Accepted, waiting for a slot.
     Queued = 0,
@@ -143,46 +94,39 @@ enum class RenderState : u8 {
     Rendering = 1,
     /// Every expected frame reached the file.
     Completed = 2,
-    /// A real, playable file, but fewer frames than the job asked for. Distinct
-    /// from `Completed` on purpose; see the file header.
+    /// A real, playable file with fewer frames than asked for; see the file
+    /// header.
     CompletedPartial = 3,
     /// Transient failure with attempts left. The only retryable state.
     FailedRetryable = 4,
     /// Retrying cannot help: bad settings, a full disk, a refused path.
     FailedPermanent = 5,
-    /// Stopped at the user's request. **Not** retryable -- see `isRetryable`.
+    /// Stopped at the user's request. Not retryable — see `isRetryable`.
     Cancelled = 6,
 };
 
 [[nodiscard]] std::string_view renderStateName(RenderState state) noexcept;
 
-/// No worker is running on this job any more. The queue's slot is free and the
-/// job can never change state on its own again.
+/// No worker is running on this job: the slot is free and the state cannot change
+/// on its own again.
 [[nodiscard]] bool isTerminal(RenderState state) noexcept;
 
-/// Whether a re-attempt of the *same* job could plausibly succeed.
+/// Whether re-attempting the same job could plausibly succeed.
 ///
-/// `Cancelled` is deliberately excluded: cancelling is a decision, not a fault,
-/// and resuming it would have to be a fresh enqueue carrying the user's
-/// unchanged intent. `FailedPermanent` is excluded because "the disk is full"
-/// does not become true again by itself.
+/// `Cancelled` is excluded — cancelling is a decision, and resuming means a fresh
+/// enqueue carrying the unchanged intent. `FailedPermanent` is excluded because
+/// "the disk is full" does not undo itself.
 [[nodiscard]] bool isRetryable(RenderState state) noexcept;
 
-/// Whether a job in this state can leave bytes on disk that a user could
-/// mistake for the whole render.
-///
-/// True for every terminal state except `Completed` -- including `Cancelled`,
-/// because a cancelled render had already been muxing frames when it stopped.
-/// The honesty predicate behind `CompletedPartial`.
+/// Whether this state can leave bytes a user could mistake for the whole render:
+/// true for every terminal state except `Completed`, `Cancelled` included, since a
+/// cancelled render was already muxing frames.
 [[nodiscard]] bool leavesPartialOutput(RenderState state) noexcept;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Closed vocabularies
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Closed vocabularies ──
 
-/// Which frozen token list a slug belongs to. An enum rather than a bare list so
-/// `validate()` can say *which* field was wrong and `isKnownToken` stays one
-/// lookup over one table.
+/// Which frozen token list a slug belongs to, so `validate()` can name the field
+/// and `isKnownToken` stays one lookup over one table.
 enum class Vocabulary : u8 {
     VideoCodec = 0,
     PixelFormat = 1,
@@ -193,9 +137,8 @@ enum class Vocabulary : u8 {
     HardwareAccel = 6,
 };
 
-/// The complete legal token set per vocabulary, frozen at schema v1. Every inner
-/// array is padded to `kVocabWidth` with `""`, and `isKnownToken` never accepts
-/// an empty token, so a padding slot cannot become a legal value by accident.
+/// The complete legal token set, frozen at v1. Inner arrays pad to `kVocabWidth`
+/// with `""`, which `isKnownToken` never accepts, so padding cannot become legal.
 inline constexpr usize kVocabWidth = 10;
 inline constexpr std::size_t kVocabularyCount = 7;
 inline constexpr std::array<std::array<std::string_view, kVocabWidth>,
@@ -212,31 +155,26 @@ inline constexpr std::array<std::array<std::string_view, kVocabWidth>,
         {"none", "nvenc", "vaapi", "amf", "quicksync", "", "", "", "", ""},
     }};
 
-/// Exact membership in the named vocabulary. Case-sensitive: a slug is a wire
-/// value, and `H264` vs `h264` is exactly the ambiguity a frozen vocabulary
-/// exists to remove.
+/// Exact, case-sensitive membership: a slug is a wire value, and `H264` vs `h264`
+/// is the ambiguity a frozen vocabulary exists to remove.
 [[nodiscard]] bool isKnownToken(Vocabulary vocab, std::string_view token) noexcept;
 
-/// Schema slug for a state. Receipts store the *name*, never an ordinal, for the
-/// reason `renderStateName` exists: an enum ordinal is not a wire value.
+/// Schema slug for a state. Receipts store the name, never an ordinal: an enum
+/// ordinal is not a wire value.
 [[nodiscard]] std::string_view renderStateSlug(RenderState state) noexcept;
 
-/// Inverse of `renderStateSlug`. Returns nullopt for an unknown slug rather than
-/// defaulting -- a receipt whose outcome we cannot read is not a receipt we may
-/// reinterpret.
+/// Inverse of `renderStateSlug`; nullopt for an unknown slug, because a receipt
+/// whose outcome cannot be read may not be reinterpreted.
 [[nodiscard]] std::optional<RenderState> renderStateFromSlug(std::string_view slug) noexcept;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Job fields
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Job fields ──
 
-/// One segment of the scene list: a preset, how long it holds, and how long it
+/// One segment of the scene list: a preset, how long it holds, how long it
 /// crossfades into the next.
 ///
-/// "Presets as scenes, shipped before real keyframes" is the stated plan, and
-/// this is its data shape. `crossfadeSeconds` rides on the outgoing segment; a
-/// projectM soft-cut is already a working crossfade primitive, so this field
-/// records intent rather than describing an implementation that does not exist.
+/// "Presets as scenes, shipped before real keyframes" is the plan, and this is its
+/// shape. `crossfadeSeconds` rides on the outgoing segment; a projectM soft-cut is
+/// already a working crossfade, so the field records intent.
 struct RenderScene {
     std::string presetName;
     f64 durationSeconds{0.0};
@@ -244,13 +182,11 @@ struct RenderScene {
 };
 
 /// What a finished job produced. Written only for a terminal job, so `outcome`
-/// has exactly one meaning and there is no second axis to keep in step with
-/// `RenderState`.
+/// has one meaning and nothing to keep in step with `RenderState`.
 struct RenderReceipt {
     RenderState outcome{RenderState::Completed};
-    /// The job's `expectedFrames`. Repeated here on purpose: the receipt is read
-    /// without the job, so the denominator has to travel with the numerator or
-    /// "wrote 400 frames" is not a claim about anything.
+    /// The job's `expectedFrames`, repeated because the receipt is read without
+    /// the job: "wrote 400 frames" needs its denominator.
     u64 framesExpected{0};
     u64 framesWritten{0};
     u64 bytesWritten{0};
@@ -262,13 +198,11 @@ struct RenderReceipt {
     std::string note;
 };
 
-/// Which check rejected a job, and why. Named rather than a bare bool so a
-/// caller can branch on the class and a test can assert the class.
+/// Which check rejected a job. Named so callers and tests can branch on it.
 enum class JobErrorKind : u8 {
     EmptyId,
-    /// The id is already present in this batch, live or settled. Its own kind
-    /// because reporting it as `EmptyId` tells the caller the opposite of the
-    /// truth about a field it just filled in.
+    /// Already present in this batch, live or settled. Its own kind because
+    /// reporting `EmptyId` would contradict the field the caller just filled in.
     DuplicateId,
     EmptyAudioPath,
     EmptyOutputPath,
@@ -302,9 +236,8 @@ struct JobError {
 struct RenderJob {
     // ── identity ──
     std::string id;
-    /// Display only. Deliberately **not** a filename: `sanitizeFilename()` has
-    /// measured gaps (no length cap, no Unicode normalisation), so a label must
-    /// never reach a path.
+    /// Display only, never a filename: `sanitizeFilename()` has measured gaps (no
+    /// length cap, no Unicode normalisation), so a label must not reach a path.
     std::string label;
     std::string createdUtc;
 
@@ -313,9 +246,8 @@ struct RenderJob {
     /// 64 lowercase hex characters, or empty for "not hashed". See the file header.
     std::string audioSha256;
     f64 durationSeconds{0.0};
-    /// The honest progress denominator: `round(durationSeconds * fps)`. Zero is
-    /// legal and means "unknown", which is reported as -1 percent rather than as
-    /// a fabricated 0.
+    /// The progress denominator: `round(durationSeconds * fps)`. Zero is legal and
+    /// means unknown, reported as -1 percent rather than a fabricated 0.
     u64 expectedFrames{0};
 
     // ── output geometry and encoding ──
@@ -339,17 +271,15 @@ struct RenderJob {
 
     // ── creative inputs ──
     std::vector<RenderScene> scenes;
-    /// One of `Vocabulary::KaraokeMode`. Recorded rather than inferred, because
-    /// `burned-in` needs `libavfilter` which is an *optional* dependency: a
-    /// receipt claiming a burn-in on a build without it is a lie the schema can
-    /// prevent.
+    /// One of `Vocabulary::KaraokeMode`, recorded rather than inferred: `burned-in`
+    /// needs the optional `libavfilter`, so the schema can refuse a receipt that
+    /// claims a burn-in the build could not perform.
     std::string karaokeMode{"none"};
     fs::path karaokeAssPath;
 
-    /// The projectM version that produced this output. Required, not optional:
-    /// a render receipt that cannot name its visualizer version cannot answer
-    /// "why does this look different", which is the only question a re-render
-    /// is ever asked.
+    /// The projectM version that produced this output. Required, not optional: it
+    /// is the answer to "why does this look different", the only question a
+    /// re-render is ever asked.
     std::string projectmVersion;
 
     RenderReceipt receipt;
@@ -357,19 +287,15 @@ struct RenderJob {
     /// Sidecar path for this job: `outputPath` with `kReceiptSuffix` appended.
     [[nodiscard]] fs::path receiptPath() const;
 
-    /// Whether bytes reached the file without the whole render landing. The one
-    /// question a user needs answered before opening a short output.
+    /// Whether bytes reached the file without the whole render landing.
     [[nodiscard]] bool receiptCarriesPartialOutput() const noexcept;
 
     [[nodiscard]] std::expected<void, JobError> validate() const;
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Encoding
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Encoding ──
 
-/// Why a receipt could not be read, or written. Every variant is a refusal;
-/// there is no "read it anyway" path.
+/// Why a receipt could not be read or written. Every variant is a refusal.
 enum class ReceiptStatus : u8 {
     Ok = 0,
     /// File absent. Distinct from `BadMagic`: absent is not corrupt.
@@ -380,7 +306,7 @@ enum class ReceiptStatus : u8 {
     TruncatedHeader = 3,
     /// A reserved header byte was non-zero.
     BadHeader = 4,
-    /// Major is not `kSchemaMajor`. See the version rule in the file header.
+    /// Major is not `kSchemaMajor`; see the version rule in the file header.
     UnsupportedVersion = 5,
     /// The TOML body did not parse, or a required section was absent.
     BadBody = 6,
@@ -398,9 +324,8 @@ struct ReceiptError {
     [[nodiscard]] std::string describe() const;
 };
 
-/// Result of decoding bytes. A struct rather than `std::expected` so the
-/// rejected cases stay inspectable without a second API: a caller that wants to
-/// know the on-disk major for a log has it here even on the refusal paths.
+/// Result of decoding bytes. A struct, not `std::expected`, so the header major is
+/// readable even on the refusal paths.
 struct ReceiptDecode {
     ReceiptStatus status{ReceiptStatus::BadBody};
     /// Always populated from the header, even when `status != Ok`.
@@ -415,35 +340,26 @@ struct ReceiptDecode {
 /// Pure: header + TOML body. No filesystem, no logging, no clock.
 [[nodiscard]] std::string encodeReceipt(const RenderJob& job);
 
-/// Pure: the inverse, including every refusal. This is what the corruption tests
-/// drive, so it takes bytes rather than a path.
+/// Pure inverse, every refusal included. Takes bytes rather than a path, so the
+/// corruption tests drive it directly.
 [[nodiscard]] ReceiptDecode decodeReceipt(std::string_view bytes);
 
-/// Atomic write: temp file, flush, close, fsync, replace.
+/// Atomic write: temp file, flush, close, fsync, replace — ConfigLoader::save's
+/// sequence, because a half-written receipt still *looks* like data. Windows uses
+/// `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`: `std::filesystem::rename`
+/// refuses to overwrite there.
 ///
-/// Mirrors `ConfigLoader::save`'s sequence rather than inventing one, and for
-/// the same reason that code exists: a receipt renamed into place half-written is
-/// worse than no receipt, because a truncated receipt still *looks* like data.
-/// The Windows branch is `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING` because
-/// `std::filesystem::rename` refuses to overwrite there, which is what broke
-/// every settings save after the first one.
-///
-/// Refuses, before touching the filesystem, when `job.validate()` rejects the
-/// job, when the outcome is not terminal, or when the outcome is `Completed`
-/// with fewer frames written than expected -- the last of which is the exact
-/// confusion `CompletedPartial` exists to prevent, caught at the write boundary
-/// rather than shipped.
+/// Refuses before touching the filesystem when `validate()` rejects the job, when
+/// the outcome is not terminal, or when it is `Completed` with fewer frames
+/// written than expected.
 [[nodiscard]] std::expected<void, ReceiptError> writeReceipt(const RenderJob& job,
                                                             const fs::path& dest);
 
 [[nodiscard]] std::expected<RenderJob, ReceiptError> readReceipt(const fs::path& src);
 
-/// Lowercase hex SHA-256 of a file's contents, streamed in chunks so a 100 MB
-/// FLAC does not have to be resident.
-///
-/// Never called by the queue; see the file header for why. Returns an empty
-/// string for an unreadable or absent file, which is the same "not hashed"
-/// meaning an empty `audioSha256` already carries.
+/// Lowercase hex SHA-256, streamed so a 100 MB FLAC need not be resident. Never
+/// called by the queue; empty for an unreadable or absent file, the same "not
+/// hashed" meaning an empty `audioSha256` carries.
 [[nodiscard]] std::string sha256Hex(const fs::path& file);
 
 } // namespace vc

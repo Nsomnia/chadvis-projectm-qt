@@ -1,38 +1,19 @@
 /**
  * @file Config.hpp
- * @brief Configuration management singleton.
+ * @brief Configuration singleton. Parsing is delegated to ConfigParsers, file I/O
+ * to ConfigLoader.
  *
- * This file defines the Config class which provides a singleton for
- * accessing and modifying application settings. It delegates parsing
- * to ConfigParsers and file I/O to ConfigLoader.
- *
- * @section Dependencies
- * - ConfigData
- * - ConfigLoader
- * - ConfigParsers
- *
- * @section Patterns
- * - Singleton: Global access point for configuration.
- * - Thread-Safety: THE CONTRACT (T0022). All Config access is main-thread
- *   affine. The thread that first calls instance() owns the object; every
- *   mutating path -- the *Mut() write accessors, setDebug(), load(),
- *   loadDefault(), save() and the overlay-element mutations -- asserts that
- *   affinity in debug builds (assertAffinity(), Config.cpp). Workers must copy
- *   what they need on the main thread; nothing in the tree reads or writes a
- *   section from another thread today.
- *   - Reads: the const accessors (audio(), ui(), ...). They never mark the
- *     config dirty. Because instance() returns a non-const reference, a plain
- *     `CONFIG.suno()` selects the const overload ONLY because the mutable
- *     overloads no longer share its name -- which is exactly why the write
- *     accessors are named *Mut(). Before T0022 the mutable overloads were
- *     name-identical overloads, every read in the tree silently selected them,
- *     and isDirty() was effectively always true at quit.
- *   - Writes: `CONFIG.sunoMut().deviceId = ...` etc. Marks dirty, asserts
- *     affinity. A write through the old spelling is now a compile error, so
- *     "this site only reads" is enforced by the compiler instead of trusted.
- * - The mutex_ still serializes the file-backed paths (load/save/loadDefault/
- *   overlay mutations) as defence in depth; the dirty flag is atomic because
- *   quit-time save() reads it while QML getters read sections.
+ * @section Thread safety (T0022)
+ * All access is main-thread affine: the thread that first calls instance() owns the
+ * object, and every mutating path asserts that affinity in debug builds
+ * (assertAffinity()). Workers copy what they need on the main thread; nothing in
+ * the tree reads or writes a section from another thread.
+ * - Reads use the const accessors (audio(), ui(), ...) and never mark dirty.
+ * - Writes use the *Mut() accessors, which mark dirty and assert affinity. The
+ *   distinct names are why a plain read cannot silently select a mutable overload
+ *   (before T0022 every read did, so isDirty() was always true at quit).
+ * - `mutex_` still serializes the file-backed paths as defence in depth; the dirty
+ *   flag is atomic because quit-time save() reads it while QML getters read.
  */
 
 #pragma once
@@ -62,9 +43,8 @@ public:
         markDirty();
     }
 
-    // True when the calling thread is the one that owns the config (the thread
-    // that first called instance()). Exposed so tests can pin the affinity
-    // contract without triggering the debug assert.
+    // True when the caller's thread owns the config (the first instance() caller).
+    // Exposed so tests can pin the affinity contract without tripping the assert.
     [[nodiscard]] bool onConfigThread() const {
         return std::this_thread::get_id() == owner_;
     }
@@ -79,13 +59,10 @@ public:
     const KaraokeConfig& karaoke() const { return karaoke_; }
     const OverlayConfig& overlay() const { return overlay_; }
 
-    // Section write accessors (T0022). Deliberately NOT overloads of the const
-    // names: with `Config::instance()` handing out a non-const reference, an
-    // overload pair made every plain read -- `CONFIG.visualizer().fps`,
-    // `const auto& v = CONFIG.visualizer()` -- bind to the MUTABLE overload and
-    // mark the config dirty, so quit-time isDirty() was almost always true.
-    // Distinct names make the read path const by default and make every write
-    // site say "write" where grep (and review) can see it.
+    // Section write accessors (T0022), deliberately not overloads of the const
+    // names: an overload pair made every plain read bind to the mutable one and mark
+    // the config dirty (isDirty() was almost always true at quit). Distinct names
+    // keep reads const and make every write visible to grep and review.
     AudioConfig& audioMut() {
         assertAffinity();
         markDirty();
@@ -133,15 +110,13 @@ public:
     void markClean() const { dirty_.store(false, std::memory_order_relaxed); }
 
 private:
-    // The thread that first calls instance() owns the object. Magic-static
-    // initialisation publishes `owner_` to every later caller of instance()
-    // with a happens-before edge, so reading it from any thread that reached
-    // the singleton legally is race-free.
+    // Owned by the thread that first calls instance(). Magic-static init publishes
+    // `owner_` with a happens-before edge, so reading it there is race-free.
     Config() : owner_(std::this_thread::get_id()) {}
 
-    // Debug-build enforcement of the affinity contract: every mutating path
-    // calls this. A violation is UB, not a benign stale read (std::string
-    // tears), so failing loudly in debug/sanitizer builds is the point.
+    // Debug-only enforcement of the affinity contract, called by every mutating
+    // path. A violation is UB (std::string tears), not a benign stale read, so fail
+    // loudly in debug/sanitizer builds.
     void assertAffinity() const;
 
     void markDirty() { dirty_.store(true, std::memory_order_relaxed); }
@@ -162,8 +137,8 @@ private:
 
     std::thread::id owner_;
 
-    // `mutable` so the const save() can clear it on success (T0023: save()
-    // never cleared the flag, so the file was rewritten on every quit).
+    // `mutable` so const save() can clear it (T0023: it never did, so the file was
+    // rewritten on every quit).
     mutable std::atomic<bool> dirty_{false};
 
     mutable std::mutex mutex_;

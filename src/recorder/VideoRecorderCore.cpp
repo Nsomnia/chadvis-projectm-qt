@@ -59,11 +59,9 @@ VideoRecorder::~VideoRecorder() {
 
 Result<void> VideoRecorder::start(const EncoderSettings& settings,
                                  std::string_view assSubtitle) {
-  // Error is an acceptable starting state, not a rejection. It is where a
-  // recording that failed to *begin* now ends up, and it holds no worker, so
-  // refusing to start from it would leave the recorder permanently unusable
-  // after one unwritable output directory -- a worse failure than the one it
-  // reported. Anything else really is a recording in progress.
+  // Error is a legal starting state: a failed start leaves it there, holds no worker,
+  // and refusing would brick the recorder after one unwritable directory. Anything
+  // else really is a recording in progress.
   if (state_ != RecordingState::Stopped && state_ != RecordingState::Error) {
     return Result<void>::err("Recording already in progress");
   }
@@ -82,34 +80,27 @@ Result<void> VideoRecorder::start(const EncoderSettings& settings,
   stats_.currentFile = settings_.outputPath.string();
   statsUpdated.emitSignal(stats_);
 
-  // Defensive: nothing should be reachable in Error with a live worker, but if it
-  // ever is, the worker's destructor finalises and frees it before we make a new
-  // one. Freeing here keeps the invariant "Error holds no worker" true by
-  // construction rather than by convention.
+  // Defensive: freeing here keeps "Error holds no worker" true by construction. The
+  // worker's destructor finalises and frees it before a new one is made.
   worker_.reset();
 
   worker_ = std::make_unique<VideoRecorderThread>(*this, settings_);
   if (AudioQueue* queue = audioQueue_.load(std::memory_order_acquire)) {
     worker_->setAudioQueue(queue);
   }
-  // Straight through, no copy and no member: worker_->start() consumes the view
-  // synchronously on this thread before it creates its JThread, and
-  // ffmpeg_.init() copies the script and every cue body out of it. Anything else
-  // would either be a redundant copy of a few KB or a dangling borrow.
+  // Straight through, no copy: worker_->start() consumes the view synchronously
+  // before creating its JThread, and ffmpeg_.init() copies script and cue bodies out.
   if (auto started = worker_->start(assSubtitle); !started) {
-    // The worker holds a muxer that may be half built. Releasing it runs
-    // ~VideoRecorderThread -> stop() -> flush()/cleanup(), and both are now gated
-    // on headerWritten_, so nothing is written into a context that never had a
-    // header. Without this release the encoder would survive until the next
-    // start(), which then made a second worker on top of it.
+    // The worker may hold a half-built muxer. Releasing it runs stop() ->
+    // flush()/cleanup(), both gated on headerWritten_, so nothing is written into a
+    // context without a header. Otherwise it survived until the next start() stacked
+    // a second worker on top.
     worker_.reset();
 
     state_ = RecordingState::Error;
-    // Counters zeroed *before* the state change is announced, because
-    // RecordingBridge::onStateChanged snapshots the stats at exactly that
-    // moment; announcing first would let it cache the Starting snapshot and then
-    // overwrite it a moment later. currentFile is deliberately kept -- the path
-    // the recorder tried is useful in the error, and it is not a recording.
+    // Zeroed *before* the announcement: RecordingBridge::onStateChanged snapshots the
+    // stats at that moment. currentFile is kept — the attempted path is useful in the
+    // error.
     stats_.framesWritten = 0;
     stats_.bytesWritten = 0;
     stats_.framesDropped = 0;
@@ -146,10 +137,9 @@ Result<void> VideoRecorder::start(const fs::path& outputPath,
 }
 
 Result<void> VideoRecorder::stop() {
-  // Error is reachable here too: a start that failed leaves the recorder in it,
-  // and stop() has to move it back to Stopped or the UI has no way back to idle.
-  // There is no worker in that state, so the body below is a clean no-op that
-  // still performs the transitions the UI listens for.
+  // Error is reachable here: stop() must move it back to Stopped or the UI has no way
+  // to idle. No worker exists in that state, so the body is a clean no-op that still
+  // emits the transitions the UI listens for.
   if (state_ != RecordingState::Recording && state_ != RecordingState::Error) {
     return Result<void>::ok();
   }
@@ -178,17 +168,13 @@ Result<void> VideoRecorder::stop() {
   state_ = RecordingState::Stopped;
   stateChanged.emitSignal(state_);
 
-  // One string, naming both problems when both happened, so the user is not left
-  // correlating two separate messages. Composed by a pure function so the wording
-  // -- in particular the corruption/degradation distinction -- is testable
-  // without a worker, a queue or a fault injection; every LOG_* stays here, next
-  // to the snapshot it describes. See composeStopReason.
+  // One string naming both problems, so the user correlates nothing. Composed by a
+  // pure function so the corruption/degradation wording is testable without a
+  // worker; every LOG_* stays here.
   //
-  // Returned as a failure so RecordingBridge::stopRecording's existing
-  // `if (!result) emit recordingError(...)` puts it in front of the user with no
-  // change to the bridge. The file exists and opens, which is exactly why this has
-  // to be said out loud: a truncated recording is otherwise indistinguishable
-  // from a good one until someone watches it to the end.
+  // Returned as a failure so the bridge's existing error path shows it. The file
+  // exists and opens, which is why it must be said: a truncated recording is
+  // otherwise indistinguishable from a good one until watched to the end.
   const std::string reasons =
       composeStopReason(writeFailed, stats_.framesWritten, audioResample);
 

@@ -22,12 +22,10 @@ namespace {
 
 /// Microseconds per second, for the frame timestamp.
 ///
-/// The encoder's timeline comes from `VideoRecorderFFmpeg::presentationTimestampFor`,
-/// which anchors the origin to 0 and rescales real capture microseconds. Frame N
-/// of a job is therefore *always* `N/fps` seconds regardless of when the GL thread
-/// got round to it -- which is the property that makes frame-level interleaving
-/// timeline-safe. A wall-clock-derived timestamp would let a job that lost a turn
-/// to another job come out with a hole in it.
+/// presentationTimestampFor anchors the origin at 0, so frame N is always N/fps
+/// seconds whatever the GL thread's timing — the property that makes frame-level
+/// interleaving timeline-safe. A wall-clock timestamp would leave a hole whenever a
+/// job lost a turn.
 constexpr i64 kMicrosecondsPerSecond = 1'000'000;
 
 [[nodiscard]] i64 frameTimestampUs(const u64 frameIndex, const u32 fps) noexcept {
@@ -43,12 +41,10 @@ constexpr i64 kMicrosecondsPerSecond = 1'000'000;
 
 [[nodiscard]] QString utcNowIso() { return QDateTime::currentDateTimeUtc().toString(Qt::ISODate); }
 
-// ── the schema-slug -> enum adapter ──────────────────────────────────────────
-// RenderJob.hpp freezes the vocabulary at schema v1 and says so explicitly: "the
-// slug -> enum mapping is the render worker's one-time adapter job". This is it.
-// Deliberately a *lookup* and not a cast: an enum ordinal is not a wire value, and
-// `isKnownToken` already guarantees membership, so an unknown slug is a defect
-// here rather than a runtime surprise inside `VideoRecorderFFmpeg`.
+// ── the schema-slug -> enum adapter ──
+// RenderJob.hpp freezes the vocabulary at v1 and names this as the worker's
+// one-time adapter job. A lookup, not a cast: an ordinal is not a wire value, and
+// isKnownToken already guarantees membership, so an unknown slug is a defect here.
 
 [[nodiscard]] VideoCodec videoCodecFromSlug(std::string_view slug) noexcept {
     if (slug == "h264") return VideoCodec::H264;
@@ -381,17 +377,14 @@ struct RenderExecutor::JobSlot {
 
 namespace {
 
-/// `AudioQueue::pushAll` writes **both** queues and returns `a && b`, and nothing
-/// ever drains a render job's `viz` queue -- there is no visualizer attached to a
-/// batch job. So the `viz` half fills and then refuses forever, and every
-/// subsequent push reports a loss that never touched the recorder.
+/// `AudioQueue::pushAll` writes both queues and nothing drains a batch job's `viz`
+/// queue (no visualizer is attached), so that half fills and refuses forever,
+/// reporting losses that never touched the recorder.
 ///
-/// Draining it here is the fix that needs no change to `AudioQueue`, which is a
-/// file this executor does not own. It is a straight copy of what was just pushed
-/// into a reused scratch buffer, so the cost is one memcpy of the chunk, and it is
-/// the reason `audioQueueEntriesFor` can be small. **A per-queue `pushRecOnly` on
-/// `AudioQueue` would delete this function entirely**, and that is the change a
-/// follow-up should make.
+/// Draining here needs no change to AudioQueue, which this file does not own: one
+/// memcpy of the chunk into a reused buffer, which is why
+/// `audioQueueEntriesFor` can stay small. A `pushRecOnly` on AudioQueue would
+/// delete this function, and that is the follow-up to make.
 void drainUnreadVizQueue(AudioQueue& queue, const u32 frames) {
     if (frames == 0) return;
     static thread_local std::vector<float> scratch;
@@ -571,13 +564,11 @@ std::size_t RenderExecutor::activeSlots() const noexcept { return slots_.size();
 
 u32 RenderExecutor::audioQueueEntriesFor(const u32 quantumFrames, const u32 sampleRate,
                                          const u32 fps) {
-    // One quantum of video, in `AudioFrame` entries (AUDIO_FRAME_SAMPLES PCM
-    // frames each), plus the chunk in flight, plus a margin. Sizing the queue from
-    // the quantum rather than from `DEFAULT_QUEUE_CAPACITY` is what makes the
-    // audio gate unreachable in practice: the producer may be at most one quantum
-    // ahead by construction, and the queue holds that plus slack. At 60 fps, 8
-    // frames and 48 kHz this is 1280 entries = 74 KiB per job, against the 3-second
-    // 2.3 MiB default -- a render job needs a rendezvous, not a reservoir.
+    // One quantum of video in AudioFrame entries, plus the chunk in flight, plus a
+    // margin. Sizing from the quantum is what makes the audio gate unreachable: the
+    // producer can be at most one quantum ahead by construction. At 60 fps, 8 frames
+    // and 48 kHz that is 1280 entries = 74 KiB, against the 2.3 MiB default — a
+    // render job needs a rendezvous, not a reservoir.
     const u64 quantumAudioFrames =
             audioFramesForVideoFrames(std::max(1u, quantumFrames), sampleRate, fps);
     const u64 entries = quantumAudioFrames / AUDIO_FRAME_SAMPLES + 128;
@@ -709,10 +700,9 @@ void RenderExecutor::renderSlot(std::size_t index, const u32 frames) {
 
 void RenderExecutor::pumpLoop(JobSlot* slot) {
     // ── setup, here and not on the GUI thread ──
-    // avio_open + avformat_write_header and avformat_open_input are blocking disk
-    // I/O, tens of milliseconds each, once per job. In the JobRunner they would be
-    // a visible hitch at the front of every job, and the JobRunner runs
-    // synchronously on the GUI thread.
+    // avio_open + write_header and avformat_open_input are blocking disk I/O, tens of
+    // ms each, once per job — a visible hitch at the front of every job, since
+    // JobRunner runs synchronously on the GUI thread.
     const auto settings = encoderSettingsFor(slot->job);
     if (auto started = slot->recorder->start(settings); !started) {
         slot->setupError = "encoder: " + started.error().full();

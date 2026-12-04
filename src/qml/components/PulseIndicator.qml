@@ -1,17 +1,7 @@
-/**
- * @file PulseIndicator.qml
- * @brief Pulsing status dot
- *
- * Unified extraction of the three previously-inlined pulsing dots:
- * - main.qml play/pause indicator (iconSmall, success/textDisabled, 800ms)
- * - main.qml REC indicator dot (8px, recording red, 500ms)
- * - RecordingPanel pulse dot (12px, recording red, 500ms)
- *
- * Defaults match the recording dots; play/pause usage overrides
- * size/dimOpacity/periodMs to stay pixel-identical.
- *
- * @version 1.0.0
- */
+// Pulsing status dot: play/pause activity and the REC indicator.
+//
+// Defaults match the recording dots (8 px, recording red, 500 ms);
+// play/pause callers override size/dimOpacity/periodMs.
 
 import QtQuick
 import ChadVis
@@ -19,15 +9,15 @@ import ChadVis
 Rectangle {
     id: root
 
-    /** Whether the dot shows its active color and pulses */
+    /// True shows the active colour and pulses
     property bool active: false
-    /** Color while active (dimmed to Theme.textDisabled when inactive) */
+    /// Colour while active; inactive dims to Theme.textDisabled
     property color baseColor: Theme.recording
-    /** Dot diameter (width = height = size) */
+    /// Dot diameter
     property int size: 8
-    /** Lowest opacity reached by the pulse animation */
+    /// Lowest opacity reached by the pulse
     property real dimOpacity: 0.3
-    /** Duration of each fade half-cycle in ms */
+    /// Duration of each fade half-cycle in ms
     property int periodMs: 500
 
     width: root.size

@@ -191,11 +191,8 @@ std::expected<RenderState, JobError> RenderQueue::enqueue(RenderJob job) {
     const std::string id = item->job.id;
     pending_.push_back(std::move(item));
 
-    // -1, not 0, when the frame count is unknown. `progressPercent()` is
-    // documented to answer -1 for an unknown denominator precisely so that
-    // "0% of nothing" and "0% of a lot" stay distinguishable; a hardcoded 0 here
-    // threw that away, and a batch whose first report is a fabricated 0% looks
-    // like a stall to whatever is drawing the bar.
+    // -1, not 0, when the frame count is unknown: a fabricated 0% reads as a stall
+    // to whatever draws the bar.
     emit jobStateChanged(QString::fromStdString(id),
                          static_cast<int>(RenderState::Queued), results_.back().progressPercent());
     idleEmitted_ = false;
@@ -340,11 +337,9 @@ const RenderJob* RenderQueue::job(const std::string& jobId) const noexcept {
 }
 
 RenderState RenderQueue::stateOf(const std::string& jobId) const noexcept {
-    // Live items first, and not as an optimisation. `clearBatch()` empties
-    // results_, and a live job's state lives *only* in its Item -- so reading the
-    // array alone reported Queued for a job that was demonstrably mid-render,
-    // which is exactly the "declared but not implemented" shape this class
-    // exists to avoid. A live job always wins over its (possibly stale) slot.
+    // Live items first, not as an optimisation: after clearBatch() a live job's state
+    // lives only in its Item, so the array alone reports Queued for a job that is
+    // mid-render. A live job wins over its possibly stale slot.
     if (const Item* live = findItem(jobId); live != nullptr) {
         return live->state;
     }
@@ -363,21 +358,13 @@ std::vector<std::string> RenderQueue::idsNotFullyRendered() const {
 }
 
 void RenderQueue::clearBatch() {
-    // Compacting, NOT `results_.clear()`.
+    // Compacting, NOT results_.clear().
     //
-    // `Item::resultIndex` is stamped once at enqueue and nine sites index
-    // `results_[item->resultIndex]` with no bounds check. So the previous
-    // implementation -- which emptied the vector -- left every LIVE job holding
-    // an index into freed storage, and the next `reportProgress` on one of them was
-    // an out-of-bounds read followed by an out-of-bounds write. The header
-    // documented "a job already in flight keeps writing into its slot" without
-    // noticing that after a clear there was no slot.
-    //
-    // Erasing only the settled entries and remapping what is left keeps both
-    // halves of the contract: the batch genuinely starts over for everything that
-    // had finished, and a live job keeps a slot to write into. A new batch
-    // therefore starts numbering from the jobs that are still running, which is
-    // the only place a batch can legitimately continue from.
+    // `resultIndex` is stamped once at enqueue and nine sites index results_
+    // unchecked, so emptying the vector left every live job holding an index into
+    // freed storage — a read then write past the end on the next reportProgress.
+    // Erasing only settled entries keeps both halves: a finished batch starts over,
+    // a live job keeps a slot, and numbering continues from the running jobs.
     std::vector<RenderResult> kept;
     kept.reserve(results_.size());
     // remap[i] is where slot i ends up, or results_.size() when it was dropped.
@@ -440,9 +427,7 @@ void RenderQueue::pump() {
         auto item = std::move(pending_.front());
         pending_.pop_front();
         Item* raw = item.get();
-        // Registered *before* the handout. DownloadQueue pushes after, and gets
-        // away with it only because its `startItem` failure path cannot call back
-        // into the queue; here the runner is arbitrary user code and may complete
+        // Registered before the handout: the runner is arbitrary code and may complete
         // the job reentrantly, which must not find itself absent from `active_`.
         active_.push_back(std::move(item));
         runJob(*raw);

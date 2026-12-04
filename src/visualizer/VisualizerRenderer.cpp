@@ -1,6 +1,4 @@
-// Version: 1.1.0
-// Last Edited: 2026-03-29 12:00:00
-// Description: Visualizer renderer implementation with lock-free queue
+// Visualizer renderer implementation: GL state, PBO capture, audio pop.
 
 #include "VisualizerRenderer.hpp"
 #include <chrono>
@@ -14,22 +12,13 @@ namespace vc {
 
 namespace {
 
-/// Saves and restores the GL state projectM is allowed to disturb.
-///
-/// Upstream will not do this: PR #981 ("preserve gl state of calling
-/// application") was reviewed and closed unmerged on 2026-03-10, with the
-/// maintainer's own "Can't test it currently so someone else would have to do
-/// it." libprojectM resets only FBO 0 and the viewport, and its GLES comment
-/// warns that per-FBO draw-buffer state "leaks into FBO 0 on some drivers". The
-/// host therefore owns viewport, scissor, colour mask, blend, depth and the
-/// framebuffer bindings around every projectM call (T0027).
-///
-/// Deliberately not included: texture units/bindings and the program object.
-/// projectM binds its own textures and shaders, but nothing the host draws
-/// afterwards shares this context -- the Qt Quick scene graph is a sibling on a
-/// separate surface -- so restoring them buys nothing and adds calls to the
-/// per-frame path. The listed set is the one a following render in *this*
-/// context actually reads.
+/// Saves and restores the GL state projectM may disturb (T0027).
+/// Upstream will not: PR #981 was closed unmerged, libprojectM resets only FBO 0
+/// and the viewport, and its GLES note warns per-FBO draw-buffer state "leaks
+/// into FBO 0 on some drivers". So the host owns viewport, scissor, colour mask,
+/// blend, depth and framebuffer bindings around every projectM call.
+/// Texture units/bindings and the program object are excluded: projectM binds its
+/// own, and nothing the host draws later shares this context.
 class GlStateGuard {
 public:
     explicit GlStateGuard(QOpenGLFunctions_3_3_Core& gl) : gl_(gl) {
@@ -134,9 +123,8 @@ void VisualizerRenderer::initialize(u32 width, u32 height) {
 void VisualizerRenderer::cleanup() {
     recording_ = false;
     if (abandoned_) {
-        // T0026: the GL handles were deliberately leaked by abandonGlObjects()
-        // because there was no usable context to delete them under. Touching
-        // them again here would repeat the exact hazard the abandon avoided.
+        // T0026: abandonGlObjects() leaked these on purpose — there is no usable
+        // context. Touching them repeats the hazard the abandon avoided.
         initialized_ = false;
         return;
     }
@@ -148,14 +136,11 @@ void VisualizerRenderer::cleanup() {
 
 void VisualizerRenderer::abandonGlObjects() {
     recording_ = false;
-    // Order matters only for clarity: each abandon is independent and none
-    // issues a GL call. destroyPBOs() is skipped -- it would glDeleteBuffers
-    // under whatever context (if any) happens to be current -- so the PBO
-    // names are zeroed here and the buffers leak. The pending readback is
-    // dropped, not drained (T0443): draining needs glFinish + glMapBuffer,
-    // and this path exists precisely because there is no context that is
-    // safe to issue them under. stopRecording is the drain path; this is
-    // not the same path and keeps its zero-GL invariant.
+    // Each abandon is independent and none issues a GL call. destroyPBOs() is
+    // skipped (it would glDeleteBuffers under whatever context is current), so the
+    // names are zeroed and the buffers leak. The pending readback is dropped, not
+    // drained: draining needs glFinish + glMapBuffer and this path exists because
+    // there is no context safe to issue them under (T0443).
     pbos_[0] = pbos_[1] = 0;
     pboIndex_ = 0;
     pboAvailable_ = false;
@@ -180,17 +165,15 @@ void VisualizerRenderer::render(u32 x, u32 y, u32 width, u32 height, bool isExpo
 void VisualizerRenderer::renderFrame(u32 x, u32 y, u32 w, u32 h) {
     if (w == 0 || h == 0 || !projectM_.isInitialized()) return;
 
-    // The only hand-off of this context to upstream-owned code, so the callers'
-    // state is saved here and restored on every path out -- including the capture
-    // below, which changes the read framebuffer and PBO binding itself.
+    // The only hand-off of this context to upstream code, so save state here and
+    // restore on every exit — including the capture below, which rebinds.
     GlStateGuard glState(*this);
 
     projectM_.syncState();
 
-    // Pop audio from lock-free queue (no mutex). The batch is sized from the
-    // rate the audio thread actually pushed — the observed sink rate, 44.1
-    // kHz included — not a hardcoded constant: a wrong rate misfeeds projectM
-    // a proportional slice of each second's PCM and misaligns beat detection.
+    // Pop from the lock-free queue (no mutex). The batch is sized from the rate the
+    // audio thread actually pushed, not a constant: a wrong rate misfeeds projectM
+    // a proportional slice of each second and misaligns beat detection.
     if (audioQueue_) {
         static constexpr u32 BATCH_BUFFER_SIZE = 4096;
         alignas(64) float batchBuffer[BATCH_BUFFER_SIZE * 2];
@@ -207,12 +190,10 @@ void VisualizerRenderer::renderFrame(u32 x, u32 y, u32 w, u32 h) {
             }
             projectM_.engine().addPCMDataInterleaved(batchBuffer, popped, 2);
         } else if (!audioArrivalLogged_ && ++framesWithoutAudio_ >= 600) {
-            // ~10 s at 60 fps, then every 10 s until audio arrives. Deliberately
-            // bounded: a static canvas has two very different causes -- the
-            // producer never pushed, or the consumer is not this queue -- and
-            // the depth distinguishes them. `dropped` rules out a queue that
-            // filled because nothing drained it. Without this line "the
-            // visualizer does not react to music" is a report nobody can act on.
+            // ~10 s at 60 fps, then every 10 s until audio arrives. Bounded on
+            // purpose: a static canvas is either "the producer never pushed" or
+            // "this is not the producer's queue", and queue depth plus `dropped`
+            // tells them apart.
             framesWithoutAudio_ = 0;
             LOG_WARN("VisualizerRenderer: {} frames rendered with no PCM in the visualizer queue "
                      "(depth {}, dropped {}, rate {} Hz) -- nothing can react until audio reaches "
@@ -221,13 +202,10 @@ void VisualizerRenderer::renderFrame(u32 x, u32 y, u32 w, u32 h) {
         }
     }
 
-    // projectM v4 has exactly one render destination: the default framebuffer.
-    // Its final texture copy is preceded by an unconditional
-    // glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0) carrying the upstream comment
-    // "ToDo: Allow external apps to provide a custom target framebuffer", so an
-    // FBO bound here is never written and holds nothing but its own clear
-    // colour. The picture therefore lands in framebuffer 0, the recorder reads
-    // it back out of that same buffer, and the live view stays untouched.
+    // projectM v4 has one destination: the default framebuffer. Its closing copy
+    // unconditionally binds GL_DRAW_FRAMEBUFFER 0 (upstream: "ToDo: Allow external
+    // apps to provide a custom target framebuffer"), so an FBO bound here is never
+    // written. The picture lands in framebuffer 0 and the recorder reads it there.
     glViewport(x, y, w, h);
     glScissor(x, y, w, h);
     glEnable(GL_SCISSOR_TEST);
@@ -238,8 +216,8 @@ void VisualizerRenderer::renderFrame(u32 x, u32 y, u32 w, u32 h) {
     } else {
         projectM_.engine().resize(w, h);
         projectM_.engine().render();
-        // Presets leave alpha undefined; force it opaque so neither the
-        // encoder nor the readback sees garbage in the fourth channel.
+        // Presets leave alpha undefined; force it opaque so the readback and
+        // encoder see no garbage in the fourth channel.
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
@@ -267,9 +245,8 @@ void VisualizerRenderer::setupPBOs() {
     pboFirstCapture_ = true;
     pboHasPendingFrame_ = false;
     pboPendingTimestampUs_ = 0;
-    // Derived from the actual init outcome, not an initial value: both names
-    // were handed back and the allocation raised no error. captureAsync
-    // reads the PBOs only when this is true; the capture path never sets it.
+    // Set only from the init outcome (both names handed back, no allocation
+    // error). captureAsync reads the PBOs only when this is true, never sets it.
     pboAvailable_ = pbos_[0] != 0 && pbos_[1] != 0 && glGetError() == GL_NO_ERROR;
     if (!pboAvailable_) {
         LOG_ERROR("VisualizerRenderer: PBO init failed; recording captures nothing");
@@ -281,10 +258,9 @@ void VisualizerRenderer::destroyPBOs() {
     pbos_[0] = pbos_[1] = 0;
 }
 
-// Reads the recorded frame out of framebuffer 0, where projectM put it. When
-// the recording resolution differs from the window's, the readback is scaled
-// first: projectM cannot render into an FBO, so a size change has to be a copy
-// taken after the fact rather than a different render target.
+// Reads the frame out of framebuffer 0. When the recording resolution differs from
+// the window's the readback is scaled first: projectM cannot render into an FBO,
+// so a size change must be a copy after the fact, not another render target.
 void VisualizerRenderer::captureDefaultFramebuffer(u32 width, u32 height) {
     if (recordWidth_ == 0 || recordHeight_ == 0 || width == 0 || height == 0) return;
 
@@ -323,9 +299,8 @@ void VisualizerRenderer::captureAsync(GLuint readFramebuffer) {
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, readFramebuffer);
     if (!pboAvailable_) {
-        // Buffer init failed (setupPBOs already logged it). Issuing
-        // glReadPixels into no buffer would read through a null pointer, so
-        // the frame is skipped instead: the recording is empty, not a crash.
+        // Buffer init failed (already logged). glReadPixels into no buffer reads
+        // through a null pointer, so skip: the recording is empty, not a crash.
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         return;
     }
@@ -339,11 +314,9 @@ void VisualizerRenderer::captureAsync(GLuint readFramebuffer) {
 
     switch (captureEmit(pboFirstCapture_, pboHasPendingFrame_)) {
         case CaptureEmit::InlineOwnFrame: {
-            // The first frame since setup: nothing is pending in the sibling,
-            // so this frame's pixels cannot be emitted from there. Complete
-            // the readback inline -- one sync, once per recording -- and emit
-            // it now, instead of holding frame 0 back a render (or losing it
-            // entirely when the recording stops before a second one).
+            // First frame since setup: nothing pending in the sibling, so complete
+            // the readback inline (one sync, once per recording) and emit now —
+            // otherwise frame 0 is held back a render or lost on a one-frame stop.
             glFinish();
             emitPboFrame(pboIndex_, size, readbackUs);
             pboFirstCapture_ = false;
@@ -358,9 +331,8 @@ void VisualizerRenderer::captureAsync(GLuint readFramebuffer) {
             break;
         }
         case CaptureEmit::EmitNothing: {
-            // The second call seeds the pipeline: its readback becomes the
-            // next call's pending frame. One call holds a frame back, then
-            // every call emits exactly one.
+            // Second call seeds the pipeline: one frame held back, then every call
+            // emits exactly one.
             pboHasPendingFrame_ = true;
             pboPendingTimestampUs_ = readbackUs;
             break;
@@ -393,10 +365,9 @@ void VisualizerRenderer::startRecording() {
         return;
     }
 
-    // The encoder stamps presentation timestamps from its own frame counter at
-    // record fps, and the renderer produces frames at visualizer fps. Any
-    // disagreement silently retimes the finished file, so say so loudly rather
-    // than writing a video that runs at the wrong speed.
+    // The encoder stamps PTS from its own counter at record fps while the renderer
+    // produces frames at visualizer fps; any disagreement silently retimes the
+    // file, so say it loudly.
     const u32 recordFps = CONFIG.recording().video.fps;
     if (recordFps != targetFps_) {
         LOG_WARN("VisualizerRenderer: recording {} fps at {}x{} but the visualizer "
@@ -410,9 +381,8 @@ void VisualizerRenderer::startRecording() {
 
 void VisualizerRenderer::drainPendingFrame() {
     if (!pboHasPendingFrame_ || !pboAvailable_) return;
-    // The pending readback was issued by the last render and has had one
-    // render of latency, but at stop there is no next render: sync before
-    // the map, the same glFinish the inline-first-frame path does.
+    // At stop there is no next render, so sync before the map — the same glFinish
+    // the inline first-frame path does.
     glFinish();
     const u32 pendingIndex = (pboIndex_ + 1) % 2;
     emitPboFrame(pendingIndex, recordWidth_ * recordHeight_ * 4, pboPendingTimestampUs_);
@@ -421,10 +391,8 @@ void VisualizerRenderer::drainPendingFrame() {
 }
 
 void VisualizerRenderer::stopRecording() {
-    // Drain before destroyPBOs: the pending bytes live in the PBOs, and
-    // emitting after they are deleted would map a dead name. No-op when
-    // nothing is pending (in particular after a one-frame recording, whose
-    // frame the inline path already emitted).
+    // Drain before destroyPBOs: the pending bytes live there, and mapping after
+    // deletion is a dead name. No-op when nothing is pending.
     drainPendingFrame();
     recording_ = false;
     destroyPBOs();

@@ -34,16 +34,12 @@ namespace {
 
 // Exclusive-create + advisory-lock primitives for claiming an output file.
 //
-// On POSIX the claim is `flock`, which is advisory: the muxer opens and writes
-// the same path through its own handle and never notices. Windows has no
-// advisory lock -- `LockFileEx` is mandatory for every other handle -- so the
-// Win32 branch deliberately claims with `_O_EXCL` alone and holds the handle
-// open. Locking here was not merely redundant, it broke recording outright:
-// the muxer's `avio_open` handle could not write a byte and every file came
-// back "Failed to write header: Permission denied" (the Windows lane, run
-// 39499466204). `_O_EXCL` still fails if the name exists, which is the claim
-// that matters; what is lost is stopping a third party from replacing the file
-// mid-recording, and that is not worth making every recording empty.
+// POSIX uses flock (advisory: the muxer writes the same path and never notices).
+// Windows has no advisory lock — LockFileEx is mandatory for every other handle —
+// so it claims with _O_EXCL alone and holds the handle open: locking there broke
+// every recording outright with "Failed to write header: Permission denied"
+// (Windows lane, run 39499466204). _O_EXCL still fails if the name exists, which
+// is the claim that matters.
 
 #ifdef _WIN32
 
@@ -86,14 +82,13 @@ void closeExclusive(int fd) {
 
 #endif
 
-/// `PixelFormat` is the settings enum the user picks; this is the only place it
-/// becomes an FFmpeg value. RGB24 and the two hardware layouts are included so
-/// a wrong combination reaches `avcodec_open2` (or `validate()`) with its real
-/// name instead of being silently replaced by yuv420p.
-/// The reverse direction, for log sentences. Deliberately not
-/// `av_get_pix_fmt_name`: that symbol resolves with C++ linkage from this
-/// translation unit on this toolchain ("declaration possibly missing
-/// extern \"C\"" from ld), and a six-case switch costs nothing and cannot fail.
+/// `PixelFormat` is the settings enum; this is the only place it becomes an
+/// FFmpeg value. RGB24 and the hardware layouts are included so a wrong
+/// combination reaches `avcodec_open2`/`validate()` with its real name instead of
+/// being silently replaced by yuv420p.
+/// The reverse direction, for log sentences. Not `av_get_pix_fmt_name`, which
+/// resolves with C++ linkage here ("declaration possibly missing extern \"C\"" from
+/// ld); a six-case switch cannot fail.
 const char* avPixelFormatName(AVPixelFormat format) {
     switch (format) {
         case AV_PIX_FMT_YUV420P: return "yuv420p";
@@ -120,30 +115,19 @@ AVPixelFormat avPixelFormatFor(PixelFormat format) {
 
 } // namespace
 
-// ── Subtitle stream state ────────────────────────────────────────────────────
+// ── Subtitle stream state ──
 //
-// Everything the karaoke track needs, and nothing the caller has to keep alive.
-// Two lifetimes, and both are ours:
+// Everything the karaoke track needs, with both lifetimes owned here:
+//   * the script — after avcodec_open2 the codec is the only owner of the header
+//     bytes (ass_encode_init av_mallocs extradata and memcpys subtitle_header), so
+//     the caller's buffer need only outlive initSubtitleStream;
+//   * `events` — cue bodies, held for the whole recording because a cue at 3:12 is
+//     written when the clock reaches 3:12, and each is copied into its packet by
+//     av_strlcpy inside avcodec_encode_subtitle.
 //
-//   * the script -- once avcodec_open2 has run, the *only* owner of the header
-//     bytes is the codec: ff_ass_encoder's ass_encode_init av_malloc's an
-//     extradata and memcpy's `subtitle_header` into it. The copy in
-//     initSubtitleStream's local is dead on the next line, so the caller's
-//     buffer has to outlive that call and nothing else.
-//   * `events`  -- the cue bodies, held for the whole recording because a cue
-//     at 3:12 is written when the video clock reaches 3:12. Each is copied into
-//     its packet by av_strlcpy inside avcodec_encode_subtitle, so the vector
-//     owns them outright and hands out no reference to a caller.
-//
-// `stream` is an AVStream owned by formatCtx_, not by us; it is dereferenced
-// only between init and cleanup.
-//
-// That is the buffer-lifetime argument for this design, and it is why no AVIO
-// context appears anywhere below. An `avio_alloc_context` read callback over an
-// in-memory buffer is the *demuxer* idiom: it lets a muxer re-read a source it
-// has already been handed. Muxing a subtitle track needs no such thing -- the
-// cues are discrete packets, and the only way a use-after-free would arise here
-// is a caller's buffer that outlived init, which the copying removes.
+// `stream` belongs to formatCtx_ and is touched only between init and cleanup.
+// No AVIO context appears below: avio_alloc_context over a buffer is the demuxer
+// idiom (re-reading a source), and discrete cue packets need no such thing.
 struct VideoRecorderFFmpeg::SubtitleTrack {
   AVCodecContextPtr codecCtx;
   AVStream* stream{nullptr};
@@ -155,49 +139,31 @@ struct VideoRecorderFFmpeg::SubtitleTrack {
 
 namespace {
 
-/// The subtitle stream's time base: milliseconds.
-///
-/// This is the container's own resolution -- Matroska's Timestamp is 1 ms, and
-/// its muxer derives `time_scale` from `st->time_base` and warns for anything
-/// that is neither 1/1000 nor 1/1000000000. It is also exact for ASS, whose
-/// timestamps are centiseconds, so no rescale rounding can move a cue.
-/// AV_TIME_BASE_Q is the encoder-side base ffmpeg's own CLI uses for subtitle
-/// encoders, and is required: ff_encode_preinit rejects an unset encoder time
-/// base outright.
+/// The subtitle stream's time base: milliseconds — the container's own resolution
+/// (Matroska derives time_scale from it and warns for anything but 1/1000 or
+/// 1/1000000000), and exact for ASS centiseconds, so no rounding moves a cue.
+/// AV_TIME_BASE_Q is what ffmpeg's own CLI uses for subtitle encoders, and
+/// ff_encode_preinit rejects an unset encoder base outright.
 constexpr AVRational kSubtitleTimeBase{1, 1000};
 
 /// ms per ASS centisecond.
 constexpr std::int64_t kMillisecondsPerCentisecond = 10;
 
-/// ASS timestamps are centiseconds; the subtitle stream's time base is
-/// milliseconds, so the conversion is a multiplication by ten.
-///
-/// It is a named function rather than a bare `*` at each of the two call sites
-/// because the original bug here was exactly this and nothing caught it for two
-/// rounds: `cs / kMillisecondsPerCentisecond` is a plausible-looking line, it
-/// compiles, it produces plausible-looking numbers, and it is wrong by a factor
-/// of 100. A two-second cue became a 20 ms cue, and a three-minute song's whole
-/// lyric sheet collapsed into its first 1.8 seconds. Only a test asserting the
-/// *exact* millisecond value could see it -- an assertion of the form "the
-/// duration is non-zero" or "roughly 2 s" would have passed throughout.
+/// ASS timestamps are centiseconds, the stream base is milliseconds: multiply by
+/// ten. Named because `cs / kMillisecondsPerCentisecond` compiled, looked
+/// plausible and was wrong by 100x — a 2 s cue became 20 ms and a whole lyric
+/// sheet collapsed into 1.8 s. Only an exact-millisecond assertion catches that.
 constexpr std::int64_t toMilliseconds(const std::int64_t centiseconds) {
   return centiseconds * kMillisecondsPerCentisecond;
 }
 
 /// Should a failure that can repeat forever be logged at this occurrence count?
 ///
-/// Throttled logarithmically rather than per-occurrence or on a fixed interval.
-/// At 48 kHz stereo AAC a persistent resampler failure is ~47 frames a second,
-/// so `LOG_WARN` per occurrence is ~2800 lines a minute -- which makes the log
-/// useless in exactly the recording where the diagnosis matters. A fixed
-/// "every 1000th" is better but still unbounded over a long take. Logging the
-/// first occurrence and then each power of two costs log2(N) lines forever, so
-/// the first line says *what* failed, the later ones say *it is still happening
-/// and here is how much*, and a three-hour failure is about 24 lines.
-///
-/// Shared by the two failures that can repeat: dropped resample frames, and
-/// refused muxer writes. `flush()` is the second one's worst case, because the
-/// drain is a loop over every packet the encoders were still holding.
+/// Logarithmic: a persistent resampler failure at 48 kHz stereo AAC is ~47 frames
+/// a second, so per-occurrence would be ~2800 lines a minute. First occurrence plus
+/// each power of two costs log2(N) lines — a three-hour failure is ~24 lines.
+/// Shared by dropped resample frames and refused muxer writes; flush() is the
+/// latter's worst case, since it drains every held packet in a loop.
 bool shouldLogOccurrence(const u64 occurrence) {
   if (occurrence <= 1) {
     return true;
@@ -205,15 +171,12 @@ bool shouldLogOccurrence(const u64 occurrence) {
   return (occurrence & (occurrence - 1)) == 0; // a power of two
 }
 
-/// The `ass` encoder is `ff_ass_encoder`, gated on libavcodec's
-/// CONFIG_ASS_ENCODER. `ssa` is the same codec under its other name -- both map
-/// to AV_CODEC_ID_ASS with one shared body -- so the fallback is free.
+/// The `ass` encoder is `ff_ass_encoder`, gated on CONFIG_ASS_ENCODER; `ssa` is the
+/// same codec under another name, so the fallback is free.
 ///
-/// A passthrough text encoder: ass_encode_frame is `av_strlcpy(buf,
-/// rects[0]->ass, bufsize)`. It is *not* libass, and nothing in libavcodec
-/// links libass -- `--enable-libass` on the ffmpeg CLI gates the `ass`/
-/// `subtitles` *filters* (burn-in), not this. The dependency set does not
-/// change.
+/// A passthrough text encoder (ass_encode_frame is one av_strlcpy), not libass:
+/// libavcodec links none of it, and `--enable-libass` gates the burn-in filters.
+/// The dependency set does not change.
 const AVCodec* findAssEncoder() {
   if (const AVCodec* codec = avcodec_find_encoder_by_name("ass")) {
     return codec;
@@ -247,10 +210,9 @@ Result<void> VideoRecorderFFmpeg::init(const EncoderSettings& settings,
   int fd = -1;
 
   while (true) {
-    // Exclusive create prevents racing another recorder instance; the lock
-    // then claims the file for the lifetime of this recording.
-    // .string(), not .c_str(): path::value_type is wchar_t on Windows and
-    // openExclusive takes a narrow path.
+    // Exclusive create stops a second recorder racing this one; the lock holds the
+    // claim for the recording. .string(), not .c_str(): path::value_type is
+    // wchar_t on Windows and openExclusive takes a narrow path.
     fd = openExclusive(finalPath.string().c_str());
     if (fd >= 0) {
       // Successfully created a unique file, now lock it
@@ -346,10 +308,9 @@ void VideoRecorderFFmpeg::cleanup() {
     swsSrcWidth_ = 0;
     swsSrcHeight_ = 0;
     swrCtx_.reset();
-    // The resampler's input side and anything it had resampled but not yet
-    // formed into a frame belong to the recording that just ended. Leaving them
-    // would splice the tail of one take onto the head of the next at a rate the
-    // new encoder never agreed to.
+    // The resampler input side and any resampled-but-unframed audio belong to the
+    // take that just ended; keeping them would splice one take's tail onto the next
+    // at a rate the new encoder never agreed to.
     swrInRate_ = 0;
     swrInChannels_ = 0;
     pendingAudio_.clear();
@@ -357,16 +318,11 @@ void VideoRecorderFFmpeg::cleanup() {
     videoCodecCtx_.reset();
     audioCodecCtx_.reset();
 
-    // Hardware state belongs to the recording that just ended, not to the
-    // reusable encoder object (T0102). Leaving these set is more than a leaked
-    // device reference: a later SOFTWARE recording on the same object never
-    // calls initHWDevice()/initHWFrames(), so initVideoStream() would still see
-    // hwFramesCtx_ at its `if (hwFramesCtx_)` branch and encodeVideo() would
-    // still see `hwFramesCtx_ && hwFrame_` -- taking the HW transfer path with
-    // a frames context whose device and dimensions belong to the old take.
-    // videoCodecCtx_ (reset above) already dropped its own hw_frames_ctx ref.
-    // Free in dependency order: the frame references the frames pool, the
-    // frames context references the device.
+    // Hardware state belongs to the recording that just ended (T0102). Worse than
+    // a leaked device ref: a later SOFTWARE recording never calls
+    // initHWDevice()/initHWFrames(), so initVideoStream and encodeVideo would take
+    // the HW transfer path with the old take's device and dimensions.
+    // Free in dependency order: frame -> frames pool -> device.
     hwFrame_.reset();
     hwFramesCtx_.reset();
     hwDeviceCtx_.reset();
@@ -376,18 +332,14 @@ void VideoRecorderFFmpeg::cleanup() {
     // muxer got a header" is the one fact that decides whether either is legal.
     const bool muxerIsWritable = headerWritten_ && formatCtx_ && formatCtx_->pb;
 
-    // Any cue the video clock never reached. Written here rather than in flush()
-    // because cleanup() is the only guaranteed-terminal path -- the destructor
-    // calls it, and VideoRecorderThread::stop() reaches it even if the loop
-    // exited on an error -- so this is where "the recording is over" can be
-    // stated exactly once. Idempotent: subtitle_->next only moves forward.
+    // Any cue the video clock never reached. Here rather than in flush() because
+    // cleanup() is the only guaranteed-terminal path (the destructor calls it, and
+    // stop() reaches it even after an error), so "the recording is over" is stated
+    // once. Idempotent: subtitle_->next only moves forward.
     //
-    // Gated on the same fact av_write_trailer is gated on: an init that failed at
-    // avio_open leaves formatCtx_ with no pb, and an init that failed at
-    // avformat_write_header leaves a pb but no header, and writing packets into
-    // either produces a file that is not merely unfinished but structurally
-    // invalid. subtitle_->codecCtx must outlive this, which is why the reset
-    // below is not up with the other codec contexts.
+    // Gated like av_write_trailer: no pb after a failed avio_open, no header after a
+    // failed write_header, and packets into either give a structurally invalid
+    // file. subtitle_->codecCtx must outlive this, hence the late reset below.
     if (subtitle_ && muxerIsWritable) {
         u64 subtitleBytes = 0;
         writeSubtitlePacketsUpTo(std::numeric_limits<std::int64_t>::max(),
@@ -400,13 +352,10 @@ void VideoRecorderFFmpeg::cleanup() {
     subtitle_.reset();
     headerWritten_ = false;
 
-    // Checked. A refused trailer is the index of the file: without it a
-    // Matroska file has no cues and cannot be seeked, and an MP4 has no moov
-    // atom at all and will not open. Either way the caller must hear about it,
-    // because the alternative is the exact failure this class is here to stop --
-    // a file that looks like a recording and is not. It cannot fire in a healthy
-    // recording: the same context accepted a header and every packet up to here,
-    // and the only cause of a trailer failure is an I/O error on the final write.
+    // Checked. The trailer is the file's index: no cues in Matroska, no moov atom
+    // in MP4, so it will not open or seek. The caller must hear about it — the
+    // alternative is a file that looks like a recording and is not. Only an I/O
+    // error on the final write can cause it.
     if (muxerIsWritable) {
         const int trailer = av_write_trailer(formatCtx_.get());
         if (trailer < 0) {
@@ -417,10 +366,9 @@ void VideoRecorderFFmpeg::cleanup() {
     }
     formatCtx_.reset();
 
-    // The encoder is reusable, so a failed instance must not leave the next
-    // recording looking broken. VideoRecorderThread snapshots writeFailed() and
-    // audioResampleReport() before calling cleanup() precisely so these resets
-    // cannot swallow the reports.
+    // The encoder is reusable, so a failed instance must not make the next recording
+    // look broken: VideoRecorderThread snapshots writeFailed() and
+    // audioResampleReport() before cleanup() so these resets cannot swallow them.
     writeFailed_ = false;
     writeFailureReported_ = false;
     audioFramesDropped_.store(0, std::memory_order_release);
@@ -468,11 +416,10 @@ bool VideoRecorderFFmpeg::encodeVideo(const GrabbedFrame& frame,
 
   AVPixelFormat targetFmt = swPixelFormat_;
 
-  // A source resize (a window dragged to another display) must rebuild the
-  // scaler: sws_scale would otherwise stride by the old width while srcLinesize
-  // reports the new one, which shears every row and raises no error at all.
-  // Both dimensions are cleared before the attempt so a failure cannot leave a
-  // key that claims a context exists.
+  // A source resize (window dragged to another display) must rebuild the scaler:
+  // otherwise sws_scale strides by the old width while srcLinesize reports the new
+  // one — sheared rows, no error. Dimensions are cleared first so a failure cannot
+  // leave a key claiming a context exists.
   if (!swsCtx_ || swsSrcWidth_ != frame.width ||
       swsSrcHeight_ != frame.height) {
     swsSrcWidth_ = 0;
@@ -488,10 +435,9 @@ bool VideoRecorderFFmpeg::encodeVideo(const GrabbedFrame& frame,
       nullptr,
       nullptr));
     if (!swsCtx_) {
-      // sws_scale with a null context is a null dereference, and every other
-      // allocation in this file is checked for exactly this reason. Dropping the
-      // frame is the honest failure: a resized capture that cannot be scaled
-      // would otherwise be written with the previous geometry.
+      // A null context is a null dereference in sws_scale. Dropping the frame is
+      // the honest failure: a resized capture that cannot be scaled would otherwise
+      // be written with the previous geometry.
       LOG_ERROR("Failed to create the video scaler ({}x{} -> {}x{}); frame dropped",
                 frame.width, frame.height, videoCodecCtx_->width,
                 videoCodecCtx_->height);
@@ -523,41 +469,31 @@ bool VideoRecorderFFmpeg::encodeVideo(const GrabbedFrame& frame,
     }
   }
 
-  // Lost is the only failure: it is what VideoRecorderThread counts against, so
-  // a muxer that had been refusing packets for a minute cannot report a climbing
-  // frame count. The old code discarded writePacket's answer and returned true.
+  // Lost is the only failure: it is what VideoRecorderThread counts against, so a
+  // muxer that has been refusing for a minute cannot show a climbing frame count.
   //
-  // Deferred is deliberately *not* a failure, because framesWritten does not
-  // claim that a frame's bytes are in the file -- it counts frames the encoder
-  // accepted, and a frame still inside the encoder has been accepted; it has
-  // simply not come out yet. audioFramesEncoded_ is the counter that makes the
-  // existential claim, and it is why the same helper serves both streams with
-  // two different mappings.
+  // Deferred is not a failure: framesWritten counts frames the encoder accepted,
+  // and a frame still inside it has been accepted. audioFramesEncoded_ is the
+  // counter that makes the existential claim.
   //
-  // Measured on this project's codecs, the video arm does not even arise: FFV1
-  // and libx264 with tune=zerolatency both declare AV_CODEC_CAP_DELAY yet emit
-  // one packet on the very first send (has_b_frames=0, initial_padding=0,
-  // 1 packet at send #0). It is stated anyway, because a bool that cannot tell
-  // it from Written is exactly what made the audio counter report an empty
-  // track as encoded.
+  // The video arm does not arise in practice — FFV1 and libx264+tune=zerolatency
+  // declare AV_CODEC_CAP_DELAY yet emit a packet on send #0 — but a bool that
+  // cannot tell Deferred from Written is what let an empty audio track report as
+  // encoded.
   return encodeOneFrame(videoCodecCtx_.get(), videoStream_, encodeFrame,
                         bytesWritten) != FrameEncodeOutcome::Lost;
 }
 
 i64 VideoRecorderFFmpeg::presentationTimestampFor(i64 captureTimestampUs) {
-    // GrabbedFrame::timestamp is microseconds; the codec time base is
-    // {1, video.fps}, so this is the elapsed wall time expressed in frame
-    // ticks. av_rescale_q is the library's own nearest-integer rescale, which
-    // is what we want: truncating would bias every frame one tick early and
-    // accumulate.
+    // GrabbedFrame::timestamp is microseconds and the codec base is {1, fps}:
+    // elapsed wall time in frame ticks. av_rescale_q's nearest-integer rounding is
+    // wanted — truncation would bias every frame one tick early and accumulate.
     static constexpr AVRational microsecondTimeBase{1, 1000000};
 
-    // A non-positive capture time carries no elapsed-time information at all --
-    // GrabbedFrame defaults the field to 0 and VideoRecorder::submitVideoFrame
-    // forwards its caller's argument without validating it, so 0 really does
-    // arrive (the pre-existing frameSubmissionsReachEncoder test sends 0 for
-    // its first frame). It is not a plausible steady_clock reading: a monotonic
-    // clock since boot is never exactly 0 microseconds in a running process.
+    // A non-positive capture time carries no elapsed-time information: GrabbedFrame
+    // defaults it to 0, submitVideoFrame forwards unvalidated arguments, and 0 does
+    // arrive (frameSubmissionsReachEncoder sends it). A monotonic clock since boot
+    // is never exactly 0 in a running process.
     if (captureTimestampUs <= 0) {
         if (!warnedMissingCaptureTime_) {
             warnedMissingCaptureTime_ = true;
@@ -565,13 +501,10 @@ i64 VideoRecorderFFmpeg::presentationTimestampFor(i64 captureTimestampUs) {
                      "stepping the timeline by the last observed frame "
                      "interval until a timestamped frame arrives");
         }
-        // Deliberately not a frame counter. It advances by the most recently
-        // observed real capture interval, and the very next timestamped frame
-        // is re-anchored absolutely against videoOriginUs_ rather than
-        // incrementally, so an extrapolation error can never accumulate. With
-        // no interval observed yet there is nothing to extrapolate from, so
-        // this collapses to one tick -- the only available answer when the
-        // producer supplied no timing information whatsoever.
+        // Not a frame counter: it steps by the last observed real capture interval,
+        // and the next timestamped frame re-anchors absolutely against
+        // videoOriginUs_, so extrapolation error cannot accumulate. With no interval
+        // observed yet it collapses to one tick.
         const i64 stepTicks =
             av_rescale_q(lastVideoStepUs_, microsecondTimeBase,
                          videoCodecCtx_->time_base);
@@ -580,14 +513,10 @@ i64 VideoRecorderFFmpeg::presentationTimestampFor(i64 captureTimestampUs) {
     }
 
     if (!haveVideoOrigin_) {
-        // Normalise: the first real capture time becomes PTS 0 rather than an
-        // arbitrary offset. A microsecond-since-boot value as a start time
-        // lands in the container's edit list / first cluster timestamp, which
-        // inflates the reported duration by the offset and makes seeking
-        // behave as if the file started later than it does. Offset 0 keeps the
-        // header small, keeps the fragment/AVIO story irrelevant (the muxer
-        // writes a plain interleaved file), and makes the file's duration equal
-        // the wall time it actually spans.
+        // Normalise: the first real capture time becomes PTS 0. A
+        // microsecond-since-boot start lands in the edit list / first cluster
+        // timestamp, inflating the reported duration and making seeking believe the
+        // file starts later than it does.
         videoOriginUs_ = captureTimestampUs;
         haveVideoOrigin_ = true;
         lastVideoPts_ = -1;
@@ -608,15 +537,11 @@ i64 VideoRecorderFFmpeg::presentationTimestampFor(i64 captureTimestampUs) {
     const i64 ticks = av_rescale_q(elapsedUs, microsecondTimeBase,
                                    videoCodecCtx_->time_base);
 
-    // Strictly increasing, always. Two capture instants closer together than
-    // one nominal frame interval rescale to the same tick, and a clock that
-    // ticked backwards (or a producer whose origin moved) rescales to an
-    // earlier one; libavcodec rejects a non-increasing pts, and the muxer
-    // would emit a stream it cannot seek. The floor is applied to the
-    // *rescaled* value, so a capture rate above the nominal record rate is
-    // clamped to the nominal rate instead of corrupting the timeline. That
-    // case is the fps mismatch VisualizerRenderer::startRecording already
-    // warns about, and it is unchanged from the old counter's behaviour.
+    // Strictly increasing, always: two close capture instants rescale to the same
+    // tick and a backwards clock to an earlier one, and libavcodec rejects a
+    // non-increasing pts. The floor applies to the *rescaled* value, so a capture
+    // rate above the nominal one is clamped rather than corrupting the timeline
+    // (the fps mismatch startRecording already warns about).
     lastVideoPts_ = std::max(ticks, lastVideoPts_ + 1);
     return lastVideoPts_;
 }
@@ -625,19 +550,16 @@ VideoRecorderFFmpeg::AudioEncodeOutcome VideoRecorderFFmpeg::encodeAudio(
     std::vector<f32>& buffer, const u32 channels, u64& bytesWritten,
     const u32 inSampleRate) {
     std::lock_guard lock(mutex_);
-    // Every one of these is NoProgress, not Failed: nothing about the encoder is
-    // broken, there was simply nothing for it to do. See AudioEncodeOutcome for
-    // why that distinction is worth a return value. audioFrame_ is in the list
-    // because initAudioStream legitimately returns ok() with no audio stream at
-    // all when the codec is missing or needs a variable frame size.
+    // All NoProgress, not Failed: nothing is broken, there was nothing to do.
+    // audioFrame_ is in the list because initAudioStream legitimately returns ok()
+    // with no audio stream when the codec is missing or needs a variable frame size.
     if (!audioCodecCtx_ || !audioFrame_ || buffer.empty() || channels == 0)
         return AudioEncodeOutcome::NoProgress;
 
-    // Same short-circuit encodeVideo has, for the same reason: once the muxer
-    // has refused a packet for a damaging reason the container is untrustworthy,
-    // and encoding more audio into it only lengthens a broken file. This is *not*
-    // applied to a resampler failure, which is a track problem and does not stop
-    // the recording -- see the note on resampleIntoAudioFrame.
+    // The same short-circuit encodeVideo has: a container that refused a packet for
+    // a damaging reason is untrustworthy, and more audio only lengthens a broken
+    // file. Not applied to a resampler failure — that is a track problem and does
+    // not stop the recording.
     if (writeFailed_)
         return AudioEncodeOutcome::NoProgress;
 
@@ -646,18 +568,15 @@ VideoRecorderFFmpeg::AudioEncodeOutcome VideoRecorderFFmpeg::encodeAudio(
     const int outChannels = audioCodecCtx_->ch_layout.nb_channels;
     const auto format = static_cast<AVSampleFormat>(audioCodecCtx_->sample_fmt);
     const int bytesPerSample = av_get_bytes_per_sample(format);
-    // bytesPerSample is the load-bearing one: a format tag of NONE reports 0
-    // bytes, which would make an encoder frame zero bytes long and the drain
-    // loop below spin forever. A codec that opened has a real format, so this
-    // is a guard and not a branch.
+    // bytesPerSample is load-bearing: a NONE format tag reports 0 bytes, making an
+    // encoder frame zero bytes long and the drain loop spin forever. An opened codec
+    // has a real format, so this guards rather than branches.
     if (frameSize <= 0 || outRate <= 0 || outChannels <= 0 || bytesPerSample <= 0)
         return AudioEncodeOutcome::NoProgress;
 
-    // initAudioStream built the resampler for the encoder's own rate because the
-    // device's rate does not exist yet at that point. The first batch that says
-    // otherwise rebuilds it here. swrInRate_ is assigned before the attempt so a
-    // resampler that cannot be built is tried once, not once per audio callback
-    // for the rest of the recording.
+    // initAudioStream built the resampler for the encoder's own rate, since no rate
+    // exists yet. swrInRate_ is assigned before the attempt, so a resampler that
+    // cannot be built is tried once rather than on every audio callback.
     const u32 inRate = inSampleRate > 0 ? inSampleRate
                                         : static_cast<u32>(outRate);
     if (swrInRate_ != inRate || swrInChannels_ != channels) {
@@ -677,14 +596,11 @@ VideoRecorderFFmpeg::AudioEncodeOutcome VideoRecorderFFmpeg::encodeAudio(
     if (!swrCtx_)
         return AudioEncodeOutcome::NoProgress;
 
-    // Resample the whole batch first, then cut whole encoder frames out of the
-    // result. Input and output counts differ by the rate ratio, so a convert
-    // cannot be asked for exactly one frame and also consume exactly
-    // frameSize * channels of input -- the old loop did both and threw away
-    // whatever the resampler had not taken: ~8 % of every second on a 44.1 kHz
-    // sink, heard as periodic dropouts. swr_get_out_samples is the documented
-    // upper bound for the next convert, so the scratch is sized from it and the
-    // remainder is carried in pendingAudio_.
+    // Resample the whole batch, then cut whole encoder frames out of it. Input and
+    // output counts differ by the rate ratio, so one convert cannot both produce a
+    // single frame and consume exactly frameSize * channels of input — the old loop
+    // did and dropped ~8% of every second on a 44.1 kHz sink (periodic dropouts).
+    // swr_get_out_samples sizes the scratch; the remainder waits in pendingAudio_.
     const int inFrames = static_cast<int>(buffer.size() / channels);
     const int capacity =
         inFrames > 0 ? swr_get_out_samples(swrCtx_.get(), inFrames) : 0;
@@ -735,11 +651,10 @@ VideoRecorderFFmpeg::encodePendingAudioFrames(u64& bytesWritten) {
     const int bytesPerSample = av_get_bytes_per_sample(format);
 
     bool encodedAny = false;
-    // The encoder refusing a frame, as opposed to a packet not reaching the
-    // file. encodeOneFrame reports both as FrameEncodeOutcome::Lost, so the muxer
-    // case is excluded by its own sticky flag: that fault has a one-shot report
-    // (reportWriteFailure) and must not also arrive here as a generic "the
-    // encoder failed", which is how a full volume used to be reported twice.
+    // The encoder refusing a frame, as opposed to a packet not reaching the file:
+    // encodeOneFrame calls both Lost, so the muxer case is excluded by its sticky
+    // flag — that fault has its own one-shot report and must not also arrive here as
+    // a generic encoder failure, which reported a full volume twice.
     bool encoderRefused = false;
 
     const bool planar = av_sample_fmt_is_planar(format);
@@ -749,10 +664,9 @@ VideoRecorderFFmpeg::encodePendingAudioFrames(u64& bytesWritten) {
     const usize frameBytes = static_cast<usize>(frameSize) * bytesPerSample *
                              (planar ? 1 : outChannels);
 
-    // Whole frames only: a fixed-frame-size codec cannot be handed a short one,
-    // and padding the remainder with silence would fabricate audio rather than
-    // lose it. So the tail of the recording is bounded by one frame (< 21 ms at
-    // 48 kHz for AAC), not by the resampler's filter delay.
+    // Whole frames only: a fixed-frame-size codec cannot take a short one, and
+    // padding with silence would fabricate audio. The tail is therefore bounded by
+    // one frame (< 21 ms for AAC at 48 kHz), not by the filter delay.
     while (!pendingAudio_.empty() && pendingAudio_[0].size() >= frameBytes) {
         std::vector<u8*> srcPlanes(static_cast<usize>(planes));
         for (int i = 0; i < planes; ++i) {
@@ -789,12 +703,9 @@ VideoRecorderFFmpeg::encodePendingAudioFrames(u64& bytesWritten) {
             encodedAny = true;
             ++audioFramesEncoded_;
         } else if (outcome == FrameEncodeOutcome::Lost && !writeFailed_) {
-            // Deferred is neither branch, and that is the entire point of it.
-            // It is the first frame of every recording for a codec with a delay:
-            // it wrote nothing, so counting it made anyFrameWritten true on an
-            // empty audio track, and calling it a fault made a healthy recording
-            // report an encoding error once per recording for a frame the
-            // encoder is merely holding.
+            // Deferred is neither: it is every recording's first frame for a codec
+            // with a delay. Counting it made anyFrameWritten true on an empty track;
+            // calling it a fault reported an error for a frame merely held.
             encoderRefused = true;
         }
     }
@@ -808,29 +719,22 @@ VideoRecorderFFmpeg::encodePendingAudioFrames(u64& bytesWritten) {
 void VideoRecorderFFmpeg::flush(u64& bytesWritten) {
     std::lock_guard lock(mutex_);
 
-    // Nothing may be written to a muxer that never had a header. VideoRecorder's
-    // destructor reaches flush() through VideoRecorderThread::stop() even when
-    // init() failed at avio_open or avformat_write_header, and the encoders are
-    // open by then, so draining them would hand packets to a context with no pb
-    // at all or with a pb and no header. Same gate cleanup() uses.
+    // Nothing may be written to a muxer that never had a header: the destructor
+    // reaches flush() through stop() even when init() failed at avio_open or
+    // avformat_write_header, and draining would hand packets to a context with no
+    // pb, or a pb and no header. Same gate cleanup() uses.
     if (!headerWritten_ || !formatCtx_) {
         return;
     }
 
-    // Nor to one that has already refused a packet. flush() is the only write
-    // path encodeVideo and encodeAudio do not short-circuit on writeFailed_, and
-    // the two are the same decision: those two refuse to lengthen a file nobody
-    // should trust, and the drain was lengthening it with every packet the
-    // encoders were still holding -- a full volume turns that into a burst of
-    // writes, each one a LOG_ERROR, into a container already damaged. It also
-    // cost the log: writeFailureReported_ guards only the Backpressure line, so
-    // the drain was the loudest thing in an otherwise quiet failure.
+    // Nor to one that already refused a packet: flush() is the only write path
+    // that does not short-circuit on writeFailed_, and draining held packets into a
+    // damaged container is a burst of LOG_ERRORs (writeFailureReported_ guards only
+    // the Backpressure line, so the drain was the loudest thing in a quiet failure).
     //
-    // av_write_trailer in cleanup() deliberately still runs. That is not part of
-    // this: a trailer is what makes a truncated file openable at all -- without
-    // it an MP4 has no moov atom and a Matroska file has no cues -- so refusing
-    // it would convert "plays to the break" into "does not open", and stop() has
-    // already told the user the file is incomplete by then.
+    // av_write_trailer in cleanup() still runs: without a trailer an MP4 has no moov
+    // atom and Matroska has no cues, which turns "plays to the break" into "does
+    // not open".
     if (writeFailed_) {
         return;
     }
@@ -847,15 +751,11 @@ void VideoRecorderFFmpeg::flush(u64& bytesWritten) {
         }
     }
 
-    // Drain the resampler before draining the *audio* encoder. swr_convert only
-    // emits what a rate ratio has filled, so at end-of-stream the filter's own
-    // delay is still inside swrCtx_ -- and without this loop it never becomes
-    // output. Measured over a whole file: the drained total is exactly
-    // av_rescale(inFrames, outRate, inRate), where an undrained conversion falls
-    // short by the filter delay (an 8 kHz source loses 96 samples; the last
-    // syllable of a three-minute render). What remains afterwards is the
-    // sub-frame remainder in pendingAudio_, which a fixed-frame-size codec cannot
-    // accept: bounded by one encoder frame, not by the resampler.
+    // Drain the resampler before the audio encoder: swr_convert emits only what a
+    // rate ratio has filled, so the filter delay never becomes output without this.
+    // Drained total is exactly av_rescale(inFrames, outRate, inRate); undrained, an
+    // 8 kHz source loses 96 samples — the last syllable of a three-minute render.
+    // The sub-frame remainder in pendingAudio_ is bounded by one encoder frame.
     if (audioCodecCtx_ && audioFrame_ && swrCtx_) {
         while (true) {
             // Re-read every round: swr_get_out_samples is an upper bound for the
@@ -898,11 +798,10 @@ void VideoRecorderFFmpeg::flush(u64& bytesWritten) {
 Result<void> VideoRecorderFFmpeg::initVideoStream(
   const EncoderSettings& settings) {
   if (settings.video.fps == 0) {
-    // {1, 0} is not a time base: every rescale against it divides by zero,
-    // both the per-frame capture-time conversion and the packet rescale in
-    // writePacket. ConfigParsers clamps the configured value into range, so
-    // this only guards a directly-constructed EncoderSettings -- but it is a
-    // hard arithmetic failure, not a degraded result, so it fails closed.
+    // {1, 0} is not a time base: every rescale against it divides by zero, both the
+    // capture-time conversion and the packet rescale. ConfigParsers clamps the
+    // configured value, so this only guards a directly-built EncoderSettings — but
+    // the failure is arithmetic, so it fails closed.
     return Result<void>::err("Invalid video frame rate: 0");
   }
 
@@ -977,13 +876,11 @@ Result<void> VideoRecorderFFmpeg::initVideoStream(
   }
 
   if (!settings.video.isHardwareAccelerated() || !hwDeviceCtx_) {
-    // Post-open the context owns the truth: an encoder may negotiate a format
-    // other than the one asked for (libx265 promotes 8-bit requests to 10-bit
-    // for some profiles). The scaler and the AVFrame have to agree with what it
-    // actually opened, or sws_scale writes one layout into a frame declared as
-    // another -- corruption with no error. The disagreement is reported rather
-    // than hidden, because "recorded yuv420p, you asked for yuv444p" is a fact
-    // the user needs.
+    // Post-open the context owns the truth: an encoder may negotiate another format
+    // (libx265 promotes 8-bit to 10-bit for some profiles). Scaler and AVFrame must
+    // agree with what opened, or sws_scale writes one layout into a frame declared as
+    // another — corruption with no error. The disagreement is reported: "recorded
+    // yuv420p, you asked for yuv444p" is a fact the user needs.
     if (videoCodecCtx_->pix_fmt != avPixelFormatFor(settings.video.pixelFormat)) {
       LOG_WARN("Video encoder negotiated {} instead of the requested {}",
         avPixelFormatName(videoCodecCtx_->pix_fmt),
@@ -1004,14 +901,10 @@ Result<void> VideoRecorderFFmpeg::initVideoStream(
   videoFrame_->format = videoCodecCtx_->pix_fmt;
   videoFrame_->width = videoCodecCtx_->width;
   videoFrame_->height = videoCodecCtx_->height;
-  // Checked. av_frame_get_buffer is the only thing that allocates videoFrame_'s
-  // plane pointers, and sws_scale writes through data[0] unconditionally on the
-  // next call -- an unchecked failure here is a null write, not a soft error.
-  // The condition it catches is a 32-bit malloc failing on a
-  // width*height*1.5-byte allocation (a 4K frame is ~12 MB, and a machine under
-  // memory pressure can refuse it). It cannot fire in a healthy recording: the
-  // same allocation already succeeded for the codec context and the muxer, and
-  // the frame is only this size because settings.video validated non-zero.
+  // Checked: av_frame_get_buffer is the only thing allocating videoFrame_'s plane
+  // pointers and sws_scale writes data[0] unconditionally next call, so an
+  // unchecked failure is a null write. It catches a ~12 MB 4K allocation failing
+  // under memory pressure; it cannot fire in a healthy recording.
   ret = av_frame_get_buffer(videoFrame_.get(), 0);
   if (ret < 0) {
     return Result<void>::err("Failed to allocate video frame buffer: " +
@@ -1027,13 +920,10 @@ Result<void> VideoRecorderFFmpeg::initVideoStream(
     hwFrame_->height = videoCodecCtx_->height;
     ret = av_hwframe_get_buffer(hwFramesCtx_.get(), hwFrame_.get(), 0);
     if (ret < 0) {
-      // Fails the recording rather than logging and carrying on. The codec is
-      // already open on the hardware pixel format, so there is no software
-      // fallback left to take: encoding the software frame would be rejected,
-      // and the old warning path left both pointers non-null, which is exactly
-      // the condition encodeVideo tests to decide it may call
-      // av_hwframe_transfer_data -- on a frame whose buffers were never
-      // allocated.
+      // Fails the recording rather than logging on: the codec is already open on the
+      // hardware format, so there is no software fallback, and the old warning path
+      // left both pointers non-null — exactly what encodeVideo tests before calling
+      // av_hwframe_transfer_data, on a frame with no buffers.
       hwFrame_.reset();
       hwFramesCtx_.reset();
       return Result<void>::err("Failed to allocate HW frame: " +
@@ -1053,12 +943,10 @@ Result<void> VideoRecorderFFmpeg::initAudioStream(
         return Result<void>::ok();
     }
 
-    // The codec context is opened before the stream is declared, and the stream
-    // is only created once this codec has proved it can be driven. That ordering
-    // is not cosmetic: avformat_new_stream cannot be undone -- the AVStream stays
-    // in formatCtx_ -- so declaring it first and then deciding the codec is
-    // unusable leaves avformat_write_header looking at a stream with no codecpar.
-    // Same discipline initSubtitleStream uses, for the same reason.
+    // The codec opens before the stream is declared, and the stream is created only
+    // once the codec is proven drivable: avformat_new_stream cannot be undone, so a
+    // stream declared first and abandoned leaves write_header with no codecpar.
+    // Same discipline as initSubtitleStream.
     audioCodecCtx_.reset(avcodec_alloc_context3(codec));
     if (!audioCodecCtx_)
         return Result<void>::err("Failed to allocate audio codec context");
@@ -1101,18 +989,11 @@ Result<void> VideoRecorderFFmpeg::initAudioStream(
     }
 
     // A variable-frame-size codec reports frame_size <= 0. The old code set
-    // nb_samples from it, skipped the buffer allocation because nb_samples was
-    // 0, and then let swr_convert write through audioFrame_'s null data pointers;
-    // encodeAudio's own `frameSize <= 0` guard reads a different local and did
-    // not stop it. Decided here, before any stream exists, so the answer is
-    // "record without audio" rather than "declare an audio stream and then never
-    // fill it".
-    //
-    // It cannot fire for any AudioCodec this project offers: AAC, Opus, FLAC, MP3
-    // and PCM all report a fixed frame_size once open. It is not in the
-    // project's output set, so this is a guard against a future codec rather
-    // than a condition a healthy recording hits -- which is why it skips the
-    // stream (the same choice the missing-codec branch above makes) instead of
+    // nb_samples from it, skipped the allocation because nb_samples was 0, and let
+    // swr_convert write through null data pointers. Decided before any stream
+    // exists, so the answer is "record without audio" rather than declaring a
+    // stream that never fills. No AudioCodec here can hit it (AAC, Opus, FLAC, MP3,
+    // PCM all report a fixed frame_size), so it skips the stream rather than
     // failing the recording.
     if (audioCodecCtx_->frame_size <= 0) {
         LOG_WARN("Audio codec {} needs {} samples per frame; recording without audio",
@@ -1140,26 +1021,21 @@ Result<void> VideoRecorderFFmpeg::initAudioStream(
     audioFrame_->sample_rate = audioCodecCtx_->sample_rate;
     audioFrame_->nb_samples = audioCodecCtx_->frame_size;
 
-    // Non-zero by now: the frame_size guard above ran before this stream existed.
-    // Checked for the same reason as the video frame: swr_convert writes into
-    // audioFrame_->data. frame_size * channels * bytes-per-sample is small --
-    // 1024 * 2 * 4 for AAC at 48 kHz -- so this only catches genuine
-    // out-of-memory, and the allocation it guards is the only one for these
-    // pointers.
+    // Non-zero by now (the frame_size guard ran first). Checked because swr_convert
+    // writes into audioFrame_->data. 1024 * 2 * 4 bytes for AAC at 48 kHz is tiny, so
+    // this only catches genuine OOM.
     const int buffered = av_frame_get_buffer(audioFrame_.get(), 0);
     if (buffered < 0) {
         return Result<void>::err("Failed to allocate audio frame buffer: " +
                                   ffmpegError(buffered));
     }
 
-    // The resampler's input side is the queue's rate, and initAudioStream cannot
-    // know it: the encoder is opened before the first sample exists. Configuring
-    // both sides from `settings.audio.sampleRate` -- as this did -- declares
-    // in_rate == out_rate, so a 44.1 kHz sink is labelled 48 kHz and plays ~8.8 %
-    // fast, with no rate conversion at all. This call passes the encoder's own
-    // rate so a resampler that cannot be built fails the recording here rather
-    // than mid-take; encodeAudio rebuilds it the first time a real batch arrives
-    // at a different rate.
+    // The resampler's input side is the queue's rate, which initAudioStream cannot
+    // know: the encoder opens before the first sample exists. Configuring both
+    // sides from settings.audio.sampleRate (as this did) declares in_rate ==
+    // out_rate, so a 44.1 kHz sink is labelled 48 kHz and plays ~8.8% fast with no
+    // conversion. The encoder's own rate is passed here so a broken resampler fails
+    // now; encodeAudio rebuilds it when a batch arrives at another rate.
     if (auto configured = configureResampler(settings.audio.sampleRate,
                                              settings.audio.channels);
         !configured) {
@@ -1184,21 +1060,18 @@ Result<void> VideoRecorderFFmpeg::configureResampler(const u32 inRate,
                         static_cast<int>(inRate),
                         0,
                         nullptr);
-    // Checked. Both of these were discarded while swrCtx_.get() was dereferenced
-    // by the very next call, so a resampler that could not be configured -- an
-    // unsupported sample-format conversion, or an out-of-memory -- became a null
-    // dereference inside swr_convert rather than an error.
+    // Checked: both were discarded while swrCtx_.get() was dereferenced by the next
+    // call, so a resampler that could not be configured became a null dereference
+    // inside swr_convert instead of an error.
     if (allocated < 0 || !s) {
         return Result<void>::err("Failed to allocate the audio resampler: " +
                                   ffmpegError(allocated));
     }
 
-    // Engine selection, before swr_init: FFmpeg requires a context to be
-    // "allocated, not yet initialized" for its options to be settable. soxr is
-    // worth having now that in_rate and out_rate really differ -- a 44.1 kHz
-    // sink through libswresample's default engine is exactly the case its
-    // quality advantage is measured on. A refusal leaves libswresample's own
-    // resampler in place and has already been logged with its reason.
+    // Engine selection before swr_init: FFmpeg only accepts options on an
+    // "allocated, not yet initialized" context. A refusal leaves libswresample's own
+    // resampler in place, logged with its reason — a 44.1 kHz sink is exactly the
+    // case soxr's advantage is measured on.
     applyEngine(s, "VideoRecorderFFmpeg");
 
     const int inited = swr_init(s);
@@ -1256,18 +1129,16 @@ VideoRecorderFFmpeg::FrameEncodeOutcome VideoRecorderFFmpeg::encodeOneFrame(
 int VideoRecorderFFmpeg::resampleIntoAudioFrame(AVFrame* frame,
                                                 const f32* srcData,
                                                 const int inFrames) {
-  // swr_convert takes `const uint8_t**`: a mutable array of const-data
-  // pointers. srcData is const, so passing it directly drops intermediate
-  // constness -- a hard error, not just a warning. Copy the plane pointer into
-  // a local mutable array instead of casting away constness. The resampler
-  // input is always packed (AV_SAMPLE_FMT_FLT), so there is exactly one plane.
+  // swr_convert takes `const uint8_t**` — a mutable array of const-data pointers —
+  // so a const srcData cannot be passed directly (a hard error, not a warning):
+  // copy the plane pointer into a local array instead of casting constness away.
+  // Input is always packed FLT, so there is exactly one plane.
   //
-  // frame->data, not frame->data[0]: a planar codec (AAC is FLTP) has one
-  // pointer per plane there, and swr expects the whole array.
+  // frame->data, not data[0]: a planar codec (AAC is FLTP) has one pointer per
+  // plane and swr expects the whole array.
   //
-  // A null srcData is the flush: swr_convert(ctx, out, cap, nullptr, 0) emits
-  // what the filter is still holding and nothing else. That is the only call that
-  // makes a rate conversion's tail reach the file -- see flush().
+  // A null srcData is the flush: it emits what the filter still holds, which is the
+  // only call that makes a rate conversion's tail reach the file — see flush().
   const uint8_t* inPlane = reinterpret_cast<const uint8_t*>(srcData);
   return swr_convert(swrCtx_.get(), frame->data, frame->nb_samples,
                      srcData ? &inPlane : nullptr, srcData ? inFrames : 0);
@@ -1327,12 +1198,10 @@ bool VideoRecorderFFmpeg::consumeInjectedWriteFailure() {
       return false; // this write is allowed through
     }
   }
-  // The countdown is spent: refuse this write and disarm. See the note on
-  // simulateWriteFailureForTesting -- production's own persistence is
-  // writeFailed_, and a seam that refused forever would make a gated write path
-  // indistinguishable from one that never ran, because a refused packet
-  // contributes no bytes. Only the encoding thread writes, so there is no race
-  // here worth an atomic exchange.
+  // Countdown spent: refuse this write and disarm. Production's persistence is
+  // writeFailed_, and a seam refusing forever would make a gated write path look
+  // like one that never ran, since a refused packet contributes no bytes. Only the
+  // encoding thread writes, so no atomic exchange is needed.
   writeFailureArmed_.store(false, std::memory_order_release);
   return true;
 }
@@ -1342,13 +1211,10 @@ bool VideoRecorderFFmpeg::writePacket(AVPacket* packet,
   AVRational sourceTimeBase,
   u64& bytesWritten) {
   if (stream == videoStream_ && subtitle_) {
-    // Interleave on the video clock: emit every cue that begins at or before
-    // this frame. Writing the whole lyric sheet up front would be simpler and
-    // wrong -- av_interleaved_write_frame would have to hold every one of those
-    // packets in its interleave buffer until the video caught up, and past its
-    // 10000-packet default it returns EAGAIN, which is a silently dropped cue.
-    // Doing it here keeps the buffer at a couple of packets, and it is the same
-    // order a player sees either way: the cue's own pts is in the packet.
+    // Interleave on the video clock: emit every cue that starts at or before this
+    // frame. The whole sheet up front would hold every packet in the interleave
+    // buffer, and past its 10000-packet default av_interleaved_write_frame returns
+    // EAGAIN — a silently dropped cue. This keeps it at a couple of packets.
     const std::int64_t frameMilliseconds =
         av_rescale_q(packet->pts, sourceTimeBase, kSubtitleTimeBase);
     writeSubtitlePacketsUpTo(frameMilliseconds, bytesWritten);
@@ -1357,23 +1223,18 @@ bool VideoRecorderFFmpeg::writePacket(AVPacket* packet,
   av_packet_rescale_ts(packet, sourceTimeBase, stream->time_base);
   packet->stream_index = stream->index;
 
-  // Read the payload length BEFORE the packet is handed over, because on success
-  // av_interleaved_write_frame has taken ownership of it and blanked it: the
-  // packet comes back with size 0 and pts AV_NOPTS_VALUE. Measured against this
-  // project's FFmpeg (libavformat 63.1.102): size BEFORE=73, ret=0, size
-  // AFTER=0. So the addition that used to live in the Written arm below was a
-  // sum of zeroes, and bytesWritten -- and RecordingBridge::fileSize() with it
-  // -- read "0 B" for every recording the recorder has ever made.
+  // Read the payload length BEFORE handing the packet over: on success
+  // av_interleaved_write_frame owns and blanks it (libavformat 63.1.102 measured:
+  // size 73, ret 0, size 0 after). Summing it afterwards was a sum of zeroes, so
+  // bytesWritten — and RecordingBridge::fileSize() — read "0 B" for every recording.
   //
-  // The write seam is why no test ever saw it: when it substitutes the return
-  // value the muxer never runs, so the packet still has its length afterwards
-  // and the same expression looks correct on the one path that never writes.
+  // The write seam is why no test saw it: substituting the return value means the
+  // muxer never runs, so the packet keeps its length on the one path that never writes.
   const int payloadBytes = packet->size;
 
-  // The seam substitutes the return value, not a branch above it, so the
-  // classification below is the production path. AVERROR(ENOSPC) because that is
-  // the real cause the message names, and because a code the classifier maps to
-  // Failed is what the surrounding switch exists for.
+  // The seam substitutes the return value, so the classification below is the
+  // production path. AVERROR(ENOSPC): that is the cause the message names, and it
+  // maps to Failed, which is what the switch exists for.
   const int written =
       consumeInjectedWriteFailure()
           ? AVERROR(ENOSPC)
@@ -1388,10 +1249,8 @@ bool VideoRecorderFFmpeg::writePacket(AVPacket* packet,
       return true;
 
     case WriteOutcome::Backpressure:
-      // Not a failure, and deliberately not counted as one. The packet is not in
-      // the file, so the frame must not be counted -- but nothing is damaged, and
-      // calling this a failure would mark a merely-slow recording as broken. One
-      // log line, not one per frame.
+      // Not a failure and not counted as one: the packet is not in the file, so the
+      // frame is not counted, but nothing is damaged. One log line, not one per frame.
       if (!writeFailureReported_) {
         writeFailureReported_ = true;
         LOG_WARN("Muxer asked for backpressure; a packet was deferred");
@@ -1400,11 +1259,9 @@ bool VideoRecorderFFmpeg::writePacket(AVPacket* packet,
 
     case WriteOutcome::Failed:
       writeFailed_ = true;
-      // Throttled by occurrence rather than latched, for the same reason the
-      // resampler log is: flush() drains every packet the encoders were still
-      // holding, and a full volume turns that loop into one LOG_ERROR per packet.
-      // Deliberately *not* writeFailureReported_, which is the one-shot *report*
-      // to the encoding loop -- latching it here would silence the user's error.
+      // Throttled by occurrence, not latched: flush() drains every held packet, so a
+      // full volume would emit one LOG_ERROR per packet. Deliberately not
+      // writeFailureReported_, whose one-shot report must still reach the user.
       if (shouldLogOccurrence(++writeFailures_)) {
         LOG_ERROR("Muxer refused a packet for stream {} ({} so far): {}",
                   stream->index, writeFailures_, ffmpegError(written));
@@ -1430,11 +1287,9 @@ void VideoRecorderFFmpeg::writeSubtitlePacketsUpTo(std::int64_t millisecond,
   }
   while (subtitle_->next < subtitle_->events.size()) {
     const auto& event = subtitle_->events[subtitle_->next];
-    // Same centiseconds-to-milliseconds conversion as writeSubtitlePacket, and
-    // it has to be the same one: when this divided while that one divided the
-    // two agreed with each other and disagreed with the file, so every cue was
-    // flushed far too early and then written with a timestamp the video clock
-    // had already passed.
+    // Same centiseconds-to-milliseconds conversion as writeSubtitlePacket: when
+    // they disagreed, every cue was flushed far too early with a timestamp the video
+    // clock had already passed.
     if (toMilliseconds(event.startCentiseconds) > millisecond) {
       break;
     }
@@ -1457,12 +1312,10 @@ bool VideoRecorderFFmpeg::writeSubtitlePacket(u64& bytesWritten) {
     return false;
   }
 
-  // One byte over the payload. ass_encode_frame is
-  // `av_strlcpy(buf, rects[0]->ass, bufsize)` and rejects `len >= bufsize`, so
-  // an exactly-sized buffer would come back AVERROR_BUFFER_TOO_SMALL. The spare
-  // byte is also what makes the packet payload a C string, which the matching
-  // decoder relies on -- ass_decode_frame copies it with av_strdup, and a
-  // payload without a terminator would be read past its end.
+  // One byte over the payload: ass_encode_frame is av_strlcpy into bufsize and
+  // rejects len >= bufsize, so an exact buffer returns AVERROR_BUFFER_TOO_SMALL. The
+  // spare byte also terminates the payload as a C string, which ass_decode_frame's
+  // av_strdup depends on.
   const auto capacity = static_cast<int>(event.body.size()) + 1;
   if (av_new_packet(packet.get(), capacity) < 0) {
     LOG_WARN("Karaoke track: could not allocate {} bytes for a cue", capacity);
@@ -1525,21 +1378,16 @@ void VideoRecorderFFmpeg::initSubtitleStream(std::string_view assDocument) {
 
   // 1. Can this container carry the track at all?
   //
-  // avformat_query_codec consults the muxer's own codec-tag table (for Matroska,
-  // `ff_mkv_codec_tags`, which has S_TEXT/ASS and S_ASS mapping to
-  // AV_CODEC_ID_ASS) or the muxer's query_codec hook. Anything not greater than
-  // zero means no, including the AVERROR_PATCHWELCOME it returns for a container
-  // with no tag table -- so this fails closed on anything unrecognised rather
-  // than optimistically adding a stream.
+  // avformat_query_codec consults the muxer's codec-tag table (Matroska has
+  // S_TEXT/ASS and S_ASS -> AV_CODEC_ID_ASS) or its query_codec hook; anything not
+  // > 0 means no, including AVERROR_PATCHWELCOME for a container with no tag table,
+  // so this fails closed rather than optimistically adding a stream.
   //
-  // This is not a defensive check; without it an MP4 recording *fails*.
-  // libavformat's init_muxer looks the tag up, finds none, and returns EINVAL
-  // from avformat_write_header ("Could not find tag for codec ass in stream #2,
-  // codec not currently supported in container" -- measured against this
-  // project's own FFmpeg 9.0.1). Of the five containers EncoderSettings offers,
-  // only Matroska carries ASS: mov/mp4 have mov_text, which is 3GPP timed text
-  // with no override tags at all, so a `\kf` karaoke cue has nowhere to live;
-  // WebM's table is WebVTT only, and AVI has no subtitle support.
+  // Not defensive: without it an MP4 recording *fails*, because init_muxer finds no
+  // tag and avformat_write_header returns EINVAL (measured on FFmpeg 9.0.1). Of the
+  // five offered containers only Matroska carries ASS — mov/mp4 have mov_text
+  // (no override tags, so a `\kf` cue has nowhere to live), WebM is WebVTT only,
+  // and AVI has no subtitle support.
   if (avformat_query_codec(formatCtx_->oformat, AV_CODEC_ID_ASS,
                            FF_COMPLIANCE_NORMAL) <= 0) {
     LOG_INFO("Karaoke track: {} cannot carry an ASS subtitle stream; recording "
@@ -1583,20 +1431,15 @@ void VideoRecorderFFmpeg::initSubtitleStream(std::string_view assDocument) {
   track->codecCtx->codec_type = AVMEDIA_TYPE_SUBTITLE;
   track->codecCtx->codec_id = AV_CODEC_ID_ASS;
   track->codecCtx->time_base = AV_TIME_BASE_Q;
-  // The script, handed to the codec which copies it into its own extradata
-  // during avcodec_open2. That copy is why the caller's document only has to
-  // outlive this function and not the recording.
-  // int, not size_t: AVCodecContext::subtitle_header_size is declared `int`
-  // (avcodec.h). The cast is the narrowing made explicit rather than left to an
-  // implicit conversion; a script over 2 GiB would need a different field type
-  // upstream, not a silent wrap here.
+  // The script, which the codec copies into its own extradata during
+  // avcodec_open2 — why the caller's document need only outlive this function.
+  // int, not size_t: subtitle_header_size is declared `int` upstream; the cast makes
+  // the narrowing explicit.
   track->codecCtx->subtitle_header_size = static_cast<int>(script.size());
-  // The one raw allocation this file makes that has no local owner, and the
-  // static_cast is the price of it: FFmpeg's headers are C, where `void *`
-  // converts to `uint8_t *` implicitly and C++ does not. Ownership is not
-  // ambiguous -- avcodec_free_context calls av_freep(&avctx->subtitle_header), so
-  // AVCodecContextDeleter releases it whether or not avcodec_open2 ever ran.
-  // This is also the pattern ffmpeg's own enc_open uses.
+  // The one raw allocation here with no local owner: FFmpeg's C headers convert
+  // `void *` to `uint8_t *` implicitly, C++ needs the static_cast. Ownership is
+  // unambiguous — avcodec_free_context av_freep's subtitle_header, so the deleter
+  // releases it even if avcodec_open2 never ran.
   track->codecCtx->subtitle_header = static_cast<u8*>(av_mallocz(script.size() + 1));
   if (!track->codecCtx->subtitle_header) {
     LOG_WARN("Karaoke track: could not allocate the script header");
@@ -1618,25 +1461,20 @@ void VideoRecorderFFmpeg::initSubtitleStream(std::string_view assDocument) {
   }
   if (avcodec_parameters_from_context(track->stream->codecpar,
                                       track->codecCtx.get()) < 0) {
-    // Same policy as every other failure in this function: no subtitle outcome
-    // may fail a recording. An unpopulated codecpar would fail
-    // avformat_write_header, which fails *everything*, so the stream goes with
-    // the track.
+    // Same policy as every failure here: no subtitle outcome may fail a recording.
+    // An unpopulated codecpar fails avformat_write_header, which fails everything, so
+    // the stream goes with the track.
     LOG_WARN("Karaoke track: could not describe the subtitle stream");
     return;
   }
   track->stream->time_base = kSubtitleTimeBase;
-  // Karaoke is the point of the track, so it has to be on without the user
-  // hunting for it in a track menu. Without this it would be *off*: Matroska
-  // infers FlagDefault from the codec type, and mkv_default_mode returns "not
-  // default" for everything that is not audio unless the muxer is told to
-  // infer it, so a subtitle with no disposition is a subtitle nobody sees.
+  // Karaoke is the point of the track, so it must be on without hunting a track
+  // menu: Matroska infers FlagDefault from codec type and gives every non-audio
+  // stream "not default", so a subtitle with no disposition is one nobody sees.
   track->stream->disposition |= AV_DISPOSITION_DEFAULT;
-  // No language tag, deliberately: the video and audio streams above set none
-  // either, and a single-tagged track out of three produces a track picker
-  // listing one language beside two blanks. Matching the existing streams is
-  // the consistent answer, and a language is a product decision rather than
-  // something to invent here.
+  // No language tag, deliberately: the other streams set none, and one tagged track
+  // of three gives a picker with one language beside two blanks. A language is a
+  // product decision, not something to invent here.
 
   subtitle_ = std::move(track);
   LOG_INFO("Karaoke track: {} cues muxed as a {} subtitle stream into {}",
@@ -1693,12 +1531,10 @@ Result<void> VideoRecorderFFmpeg::initHWDevice(const EncoderSettings& settings) 
     devPath = std::format("{}", settings.video.hwDevice);
   }
 
-  // Do NOT "modernize" this to av_hwdevice_ctx_alloc() (T0105).
-  // av_hwdevice_ctx_create() is current -- not deprecated -- and it is the call
-  // that actually OPENS the device (VAAPI render node, CUDA ordinal, D3D11/QSV
-  // device). av_hwdevice_ctx_alloc() only allocates an empty AVHWDeviceContext;
-  // with no device bound, av_hwdevice_ctx_init() cannot succeed and every HW
-  // encode falls back or errors. There is no drop-in replacement to migrate to.
+  // Do NOT "modernize" this to av_hwdevice_ctx_alloc() (T0105): create is current,
+  // not deprecated, and it is the call that actually OPENS the device (VAAPI render
+  // node, CUDA ordinal, D3D11/QSV). alloc only makes an empty context, and with no
+  // device bound av_hwdevice_ctx_init cannot succeed. No drop-in replacement exists.
   int ret = av_hwdevice_ctx_create(&devCtx, devType,
     devPath.empty() ? nullptr : devPath.c_str(), nullptr, 0);
 
@@ -1737,10 +1573,9 @@ Result<void> VideoRecorderFFmpeg::initHWFrames(const EncoderSettings& settings) 
     return Result<void>::err("Failed to init HW frames: " + ffmpegError(ret));
   }
 
-  // The codec needs its own reference; without one it would hold a pointer into
-  // a context this object frees. A null here is an allocation failure, and the
-  // recording would open on a hardware format with no frames context -- a
-  // failure at avcodec_open2 with a message that names the wrong thing.
+  // The codec needs its own reference, or it holds a pointer into a context this
+  // object frees. A null here opens on a hardware format with no frames context —
+  // a failure at avcodec_open2 naming the wrong thing.
   AVBufferRef* codecRef = av_buffer_ref(framesRef);
   if (!codecRef) {
     av_buffer_unref(&framesRef);

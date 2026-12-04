@@ -18,16 +18,14 @@ VideoRecorderThread::~VideoRecorderThread() {
 
 Result<void> VideoRecorderThread::start(std::string_view assSubtitle) {
     frameGrabber_.start();
-    // Synchronous, on the caller's thread, and the borrowed view dies with this
-    // statement. Everything the encoding thread will later read about the
-    // subtitle track is ffmpeg_'s own copy, written here and published by the
-    // JThread construction further down.
+    // Synchronous on the caller's thread; the borrowed view dies here. Everything the
+    // encoding thread later reads about the subtitle track is ffmpeg_'s own copy,
+    // published by the JThread construction below.
     if (auto res = ffmpeg_.init(settings_, assSubtitle); !res) {
         LOG_ERROR("Failed to initialize FFmpeg: {}", res.error().message);
-        // Returned *and* emitted. The return is what lets VideoRecorder::start
-        // refuse to enter Recording -- the emit alone left the caller with a
-        // success it had to disbelieve, which is how an unwritable output
-        // directory produced a live timer, no file and no error.
+        // Returned and emitted: the return is what lets VideoRecorder::start refuse
+        // to enter Recording. The emit alone left the caller with a success it had to
+        // disbelieve — a live timer, no file, no error.
         parent_.error.emitSignal(res.error().message);
         return res;
     }
@@ -60,13 +58,9 @@ void VideoRecorderThread::stop() {
     u64 bytes = 0;
     ffmpeg_.flush(bytes);
 
-    // Read the encoder's verdict *before* cleanup(), which resets the counters so
-    // the instance can be reused. These two facts are what decide whether
-    // VideoRecorder::stop reports a finished recording, a damaged one, or a
-    // finished one with a degraded audio track. Snapshotted once, and used for
-    // both the stats and the log below, so there is a single answer to "what did
-    // this recording cost" rather than two reads of a counter that is about to
-    // be zeroed.
+    // Read before cleanup(), which resets the counters for reuse. These two facts
+    // decide whether stop() reports a finished, damaged, or audio-degraded recording;
+    // snapshotted once so stats and log cannot disagree.
     writeFailed_ = ffmpeg_.writeFailed();
     audioResample_ = ffmpeg_.audioResampleReport();
 
@@ -74,11 +68,9 @@ void VideoRecorderThread::stop() {
     {
         std::lock_guard<std::mutex> lock(statsMutex_);
         stats_.bytesWritten += bytes;
-        // Final value of a counter that updateStats() has been publishing live
-        // every second for the whole recording. It used to be assigned *only*
-        // here, which made it unreadable for the duration: a bridge polling it
-        // saw a zero that could not be told apart from "nothing dropped yet",
-        // and then a jump to N at teardown.
+        // Final value of a counter updateStats() published every second. Assigned only
+        // here once, it was unreadable during the recording: a polling bridge saw 0,
+        // then a jump to N at teardown.
         stats_.audioFramesDropped = audioResample_.droppedFrames;
     }
 
@@ -116,14 +108,10 @@ void VideoRecorderThread::threadLoop(StopToken stopToken) {
         GrabbedFrame frame;
         bool hasVideo = frameGrabber_.getNextFrame(frame, 10);
 
-        // A damaging write failure is terminal for this recording, and the one
-        // place that decides it is here rather than inside the encoder: the
-        // encoder has no authority over the loop, and stopping *producing* is
-        // different from trying to undo what was written. The file cannot be
-        // repaired -- the accepted packets are interleaved with holes, so it
-        // opens and plays to the break and then stops, which reads as a good
-        // recording -- so the response is to stop lengthening it and say so
-        // exactly once. Report the reason, not the generic encoder message.
+        // A damaging write failure is terminal, and the loop decides that here: the
+        // encoder has no authority over it, and stopping production is not undoing
+        // what was written. The file cannot be repaired (holes interleave with the
+        // accepted packets), so stop lengthening it and say so once, with the reason.
         if (ffmpeg_.reportWriteFailure()) {
             parent_.error.emitSignal(
                 "Recording failed while writing to disk -- the file is "
@@ -153,16 +141,11 @@ void VideoRecorderThread::threadLoop(StopToken stopToken) {
         u32 popped = queue->popRecBatch(audioBatch, AUDIO_BATCH_SIZE);
         if (popped > 0) {
             std::vector<f32> audioBuffer(audioBatch, audioBatch + popped * 2);
-            // Only the encoder itself is an error here. A batch whose every frame
-            // was refused by the resampler produced no audio and nothing wrong
-            // with the encoder, and the drop path already reports it -- once, in
-            // words that say the file is fine -- at stop(). Reporting it here as
-            // well told the user the recording had broken up to ~100 times a
-            // second, via RecordingBridge, and then contradicted it at the end.
-            // The queue's rate, not the configured encoder rate: a 44.1 kHz sink
-            // recorded as 48 kHz plays ~8.8 % fast, and only the producer knows
-            // which one it is. Zero would mean "the encoder's rate" and is what
-            // the non-device callers pass.
+            // Only the encoder itself is an error here: a batch the resampler refused
+            // is reported once, at stop(), and reporting it here told the user the
+            // recording broke ~100 times a second and then contradicted it.
+            // The queue's rate, not the configured one — a 44.1 kHz sink recorded as
+            // 48 kHz plays ~8.8% fast. Zero means the encoder's rate.
             const auto outcome =
                 ffmpeg_.encodeAudio(audioBuffer, 2, bytesWritten,
                                     queue->sampleRate());
@@ -200,10 +183,8 @@ void VideoRecorderThread::threadLoop(StopToken stopToken) {
         }
     }
     
-    // A failure that landed on the very last iteration, after the top-of-loop
-    // check, still has to be reported -- otherwise the loop exits silently and
-    // stop() is the only thing that learns of it, by which point the user has
-    // already watched the counter climb.
+    // A failure on the last iteration, after the top-of-loop check, still has to be
+    // reported: otherwise only stop() learns of it, after the counter climbed.
     if (ffmpeg_.reportWriteFailure()) {
         parent_.error.emitSignal(
             "Recording failed while writing to disk -- the file is "
@@ -224,12 +205,9 @@ void VideoRecorderThread::updateStats(TimePoint startTime,
     
     std::lock_guard<std::mutex> lock(statsMutex_);
     
-    // Read here rather than only at stop(), for the same reason framesDropped is
-    // read on this thread: the whole point of a counter is that a reader can watch
-    // it move. Every caller of updateStats is threadLoop -- the once-a-second pass
-    // and the final one -- so this runs on the encoding thread, the only writer of
-    // the counters it reads, and the atomic load is the one that needs the care.
-    // framesDropped is published right below, so a reader sees both or neither.
+    // Read here, not only at stop(): a counter is worth watching move. updateStats
+    // only runs on the encoding thread, the sole writer of what it reads, and
+    // framesDropped is published right below so a reader sees both or neither.
     stats_.audioFramesDropped = ffmpeg_.audioResampleReport().droppedFrames;
     
     // Calculate elapsed time

@@ -3,52 +3,39 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import ChadVis
 
-/**
- * The mutation section of ClipDetailSheet (REACTIVE-GUI-PLAN §6.2).
- *
- * The SunoLibraryMutations verbs, grouped "Clip actions" vs
- * "Playlist actions", each control presented only when its owning
- * gate (gateFor()) permits it:
- *   Library gate  — set-visibility, toggle-remix-permission,
- *                   toggle-show-remixes, update-feedback-state,
- *                   clip-trash-restore
- *   Sharing gate  — share-link
- *   Playlists gate— set-metadata, update-clips, tracks-add,
- *                   tracks-remove, reorder, cover-image,
- *                   playlist-trash-v2
- * A verb whose gate denies is ABSENT, never disabled-with-a-mystery.
- * When nothing at all is permitted, mutationsUnavailableReason is
- * shown verbatim instead of an invented sentence.
- *
- * State honesty: toggles show CONFIRMED state only. Visibility is
- * seeded from the clip's own is_public (the feed field, exposed by
- * the bridge); remix/show-remixes are not reported by any clip
- * payload, so they read "Unknown" until a change is accepted in
- * this sheet, and each verb is offered as explicit action buttons
- * ("Allow remixes" / "Disallow remixes") rather than a toggle that
- * would guess. Nothing flips optimistically: known state changes
- * only on an `accepted` settle, and accepted settles trigger the
- * bridge's libraryRefreshRecommended -> refreshLibrary(1) re-read.
- *
- * Allowed verb 10 (playlist-tracks-reorder) is NOT wired here:
- * positions need track indices the bridge does not expose
- * (playlistClips carries no relative_index), and a guessed index
- * would corrupt order. Verb 7 (playlist-update-clips) is wired with
- * an empty metadata object and says so: the capture proves metadata
- * is an object and names no key inside it.
- *
- * This is sheet-scoped state, never delegate state: the section is
- * instantiated once in the sheet, not per card.
- */
+// The mutation section of ClipDetailSheet (REACTIVE-GUI-PLAN §6.2).
+//
+// Verbs are grouped Clip vs Playlist, and each control appears only when its
+// owning gate permits it: library (set-visibility, toggle-remix-permission,
+// toggle-show-remixes, update-feedback-state, clip-trash-restore), sharing
+// (share-link), playlists (set-metadata, update-clips, tracks-add/remove, cover
+// image, playlist-trash-v2). A denied verb is ABSENT, never disabled with no
+// explanation; when nothing is permitted, mutationsUnavailableReason is shown
+// verbatim instead of an invented sentence.
+//
+// State honesty: a control shows CONFIRMED state only. Visibility is seeded from
+// the clip's own is_public; remix and show-remixes are in no clip payload, so
+// they read Unknown until a change is accepted here, and each is offered as two
+// explicit buttons rather than a toggle that would guess. Nothing flips
+// optimistically: known state changes only on an accepted settle, and accepted
+// settles trigger the bridge's libraryRefreshRecommended -> refreshLibrary(1).
+//
+// playlist-tracks-reorder is NOT wired: it needs track indices the bridge does
+// not expose (playlistClips carries no relative_index), and a guessed index
+// would corrupt order. playlist-update-clips is wired with an empty metadata
+// object and says so — the capture proves metadata is an object and names no key
+// in it.
+//
+// Sheet-scoped state, never delegate state: instantiated once in the sheet.
 Item {
     id: root
 
-    // The clip the sheet is showing. Empty = no clip; the section
-    // renders nothing rather than guessing a subject.
+    // The clip the sheet shows. Empty = no clip, and the section renders nothing
+    // rather than guessing a subject.
     property string clipId: ""
     property string clipTitle: ""
-    // Open playlist context, passed through from SunoBridge by the
-    // sheet (§6.2: never guessed from the grid). "" = no playlist.
+    // Open playlist context, passed through from SunoBridge by the sheet, never
+    // guessed from the grid. "" = no playlist.
     property string playlistId: ""
     // Visibility as reported by the feed (clipData.is_public):
     // -1 unknown, 0 private, 1 public.
@@ -56,19 +43,18 @@ Item {
 
     property bool expanded: false
 
-    // ── Session-confirmed state ─────────────────────────────
-    // Accepted-request values, sheet lifetime. Reset per clip.
+    // ── Session-confirmed state ──
+    // Accepted-request values for the sheet's lifetime, reset per clip.
     property int acceptedVisibility: -1
     property int acceptedRemix: -1
     property int acceptedShow: -1
-    // Accepted trash state, sheet lifetime. Reset per clip / playlist.
     property int acceptedTrashed: -1
     property int acceptedPlaylistTrashed: -1
-    // The verb string awaiting its settle ("set-visibility", ...).
+    // The verb awaiting its settle (set-visibility, ...).
     property string pendingVerb: ""
-    // verb -> value we last asked for, read back at settle so the
-    // confirmed state is the request the server accepted, never a
-    // field plucked from an unparsed response body.
+    // verb -> the value we asked for, read back at settle so the confirmed state
+    // is the request the server accepted, never a field plucked from an
+    // unparsed response body.
     property var requested: ({})
 
     property string lastMessage: ""
@@ -164,9 +150,9 @@ Item {
             if (verb.indexOf("playlist-") === 0)
                 SunoBridge.refreshPlaylists()
         } else {
-            // refused / rejected / failed: the client's or server's
-            // own sentence, verbatim; never an HTTP code, never the
-            // verb enum, never a bare "failed".
+            // refused / rejected / failed: the client's or server's own sentence
+            // verbatim — never an HTTP code, never the verb enum, never a bare
+            // failed.
             showMessage(reason.length > 0 ? reason : "That change was not saved.", true)
             root.shakeRow(verb)
         }
@@ -212,18 +198,18 @@ Item {
             root.onSettled(verb, outcome, reason)
         }
 
-        // Accepted means the server took it; nothing was parsed back
-        // and nothing written locally, so the displayed state is
-        // stale until the library is re-read.
+        // Accepted means the server took it; nothing was parsed back and nothing
+        // written locally, so the displayed state is stale until the library is
+        // re-read.
         function onLibraryRefreshRecommended() {
             SunoBridge.refreshLibrary(1)
         }
     }
 
-    // ── One mutation row ────────────────────────────────────
-    // A label, the confirmed state in words, and explicit action
-    // buttons. A row never animates its own label/state bindings;
-    // shake() is the only motion and it is failure-only (§4.3).
+    // ── One mutation row ──
+    // A label, the confirmed state in words, and explicit action buttons. A row
+    // never animates its own label/state bindings; shake() is the only motion
+    // and it is failure-only (§4.3).
     component MutationRow: ColumnLayout {
         id: row
 
@@ -315,8 +301,8 @@ Item {
             Layout.fillWidth: true
             spacing: Theme.spacingSmall
 
-            // Last settled outcome, in plain words. Never an HTTP
-            // code or a verb enum; failures carry the reason verbatim.
+            // Last settled outcome in plain words: never an HTTP code or a verb
+            // enum, and failures carry the reason verbatim.
             Text {
                 Layout.fillWidth: true
                 visible: root.lastMessage.length > 0
@@ -433,9 +419,8 @@ Item {
                                      function() { SunoBridge.setClipTrashed([root.clipId], false) })
             }
 
-            // Feedback: the capture proves feedback_reason is a
-            // string and names no member list, so the reason is the
-            // user's own text, passed through verbatim.
+            // feedback_reason is proven to be a string with no member list, so
+            // the user's own text is passed through verbatim.
             ColumnLayout {
                 id: feedbackRow
                 visible: root.libraryAvailable

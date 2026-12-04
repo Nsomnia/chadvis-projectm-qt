@@ -41,12 +41,9 @@ namespace {
 /// is rejected before a destination is ever chosen (see download()).
 constexpr std::string_view kAudioExtension = ".mp3";
 
-/// The extension a media form is written under, or nullopt when the form is
-/// one this client will not fetch.
-///
-/// The names follow the CONTENT, not the wire type: an `m4a-opus` body is an
-/// MP4 container with Opus in it, and writing it under ".mp3" would be a lie
-/// the player would then have to forgive.
+/// The extension a media form is written under, or nullopt when this client will
+/// not fetch the form. Names follow the CONTENT, not the wire type: an
+/// `m4a-opus` body is an MP4 container with Opus in it.
 std::optional<std::string> extensionFor(const std::string& contentType, const bool encrypted) {
     if (encrypted) {
         if (contentType == "m4a-opus") {
@@ -55,9 +52,8 @@ std::optional<std::string> extensionFor(const std::string& contentType, const bo
         if (contentType == "webm-opus") {
             return std::string(".webm");
         }
-        // An encrypted form this client cannot name is a form it will not
-        // fetch: the extension would be a guess, and the guess would end up
-        // in a filename.
+        // An encrypted form this client cannot name is one it will not fetch:
+        // the guess would end up in a filename.
         return std::nullopt;
     }
     if (contentType == "mp3") {
@@ -80,19 +76,17 @@ SunoDownloader::SunoDownloader(SunoClient* client,
       // QNetworkAccessManager for clip downloads (no ad-hoc managers here).
       queue_(std::make_unique<DownloadQueue>(networkManager, this)),
       client_(client) {
-    // The content-rights call is how an encrypted body becomes audio. It
-    // lives on the client because the client owns the bearer the rights
-    // server wraps the key with.
+    // The content-rights call turns an encrypted body into audio; it lives on
+    // the client, which owns the bearer the rights server wraps the key with.
     if (client_) {
         contentKeyFetcher_ = [client](const std::string& clipId,
                                       std::function<void(std::expected<ContentKey, QString>)> done) {
             client->requestContentKey(clipId, std::move(done));
         };
     }
-    // T0200: the finalize wiring is NOT test-only. It used to live in the
-    // ReplyFactory constructor, which meant the shipped downloader emitted
-    // finalizeFinished into nothing: no tags, no sidecars, no fileSaved and no
-    // auto-play for any downloaded clip.
+    // T0200: finalize wiring is NOT test-only. In the ReplyFactory constructor
+    // only, the shipped downloader emitted into nothing: no tags, sidecars,
+    // fileSaved or auto-play.
     wireFinalize();
     wireQueue();
 }
@@ -110,28 +104,19 @@ SunoDownloader::SunoDownloader(SunoDatabase& db,
 
 SunoDownloader::~SunoDownloader() {
     // T0037: stop the finalize thread BEFORE anything it touches goes away.
-    //
-    // Order matters and is not arbitrary: quit() then wait() drains nothing, so
-    // a job already running still has to finish. wait() with no timeout is
-    // deliberate -- returning while a job is mid-write would leave TagLib
-    // writing a file this destructor is about to invalidate, which is the
-    // use-after-free class T0032 was about, just reached the other way round.
-    // A TagLib write is short and bounded; blocking shutdown on it is correct.
-    //
-    // What quit()+wait() does NOT guarantee: a job still QUEUED when quit()
-    // takes effect never runs. On shutdown that is the right outcome -- the app
-    // is going away and playing audio has nowhere to go -- but it means a clip
-    // whose tagging was never started is silently left untagged, with no
-    // fileSaved. That was already true of the queued downloads themselves, so
-    // this is not a new class of loss, only a new place it can happen.
+    // quit() drains nothing, so wait() lets a running job finish: returning
+    // mid-write would leave TagLib writing a file this destructor invalidates
+    // (the T0032 use-after-free, reached the other way round). The unbounded
+    // wait is correct because a TagLib write is short. A job still QUEUED when
+    // quit() lands never runs — acceptable on shutdown, but the clip stays
+    // untagged with no fileSaved.
     finalizeThread_.quit();
     finalizeThread_.wait();
 }
 
 void SunoDownloader::wireFinalize() {
-    // T0037: the finalize worker. Queued connection, so the handler below runs on
-    // the GUI thread where addAndPlay and the QML-facing signals belong, and Qt
-    // drops the delivery if `this` is gone by then.
+    // T0037: queued, so the handler runs on the GUI thread where addAndPlay and
+    // the QML signals belong, and Qt drops the delivery if `this` is gone.
     connect(this, &SunoDownloader::finalizeFinished, this,
             [this](const QString& clipId, const QString& destPath, bool play) {
                 if (play) {
@@ -154,8 +139,7 @@ void SunoDownloader::wireFinalize() {
 }
 
 void SunoDownloader::runFinalize(std::function<void()> job) {
-    // Captured by value so the closure owns everything it needs and cannot
-    // reference a dead SunoDownloader (see the member comment).
+    // Captured by value so the closure cannot reference a dead SunoDownloader.
     QMetaObject::invokeMethod(
             &finalizeThread_, [work = std::move(job)]() { work(); },
             Qt::QueuedConnection);
@@ -202,24 +186,15 @@ bool isUsableCapturedUrl(const std::string& value) {
     }
 
     const QUrl url(text);
-    // T0033: the scheme/port/userinfo/path half was a hand-rolled copy of the
-    // outbound-host rules (CapturedHosts.hpp:6). That half is now the registry's,
-    // via mayBeFetched -- a media download carries no bearer.
-    //
-    // The host test STAYS, and it is not redundant: the registry admits every
-    // captured host, including artwork, Clerk and the studio API. This function
-    // asks the narrower "is this the audio delivery host". Host policy and
-    // endpoint identity are different questions.
-    //
-    // So is the path sentinel: `api/forbidden` is a server route, not a host
-    // fact, and belongs to the endpoint rather than to the registry.
-    //
-    // The audio delivery hosts come from the registry too: the captured
-    // streaming origin and the captured progressive CloudFront distribution.
-    // This used to be a literal for the streaming origin alone, which is why
-    // the encrypted progressive form -- the form every synced clip carries --
-    // was refused before it was ever fetched. The registry owns the list, so
-    // a new captured media host is a table row rather than a literal here.
+    // T0033: the scheme/port/userinfo/path half is the registry's via
+    // mayBeFetched (a media download carries no bearer). The host test stays and
+    // is not redundant: the registry admits every captured host — artwork, Clerk,
+    // studio API — while this asks the narrower "is this the audio delivery
+    // host". The `api/forbidden` sentinel is likewise endpoint identity, not host
+    // policy. Media hosts come from the registry, both the streaming origin and
+    // the progressive CloudFront distribution: the old literal covered only the
+    // streaming origin, which refused the encrypted progressive form — the one
+    // every synced clip carries — before it was ever fetched.
     bool mediaHost = false;
     for (const auto role : {hosts::Role::MediaOrigin, hosts::Role::CloudFront}) {
         for (const auto& rule : hosts::hostsForRole(role)) {
@@ -236,12 +211,10 @@ bool isUsableCapturedUrl(const std::string& value) {
     if (!mediaHost) {
         return false;
     }
-    // A fragment is refused, and stays refused here rather than being folded into
-    // the registry: it is not sent to the server, so it is not a host fact, and
-    // `test_ClipParser.cpp:220` pins the refusal. mayBeFetched deliberately does
-    // not look at it -- a fragment-less host is still a reachable host, and two
-    // call sites wanting different fragment policies is exactly what the
-    // registry should not be deciding.
+    // A fragment is refused here rather than in the registry: it is not sent to
+    // the server, so it is not a host fact, and `test_ClipParser.cpp:220` pins the
+    // refusal. mayBeFetched deliberately ignores it — a fragment-less host is
+    // still reachable, and the registry should not arbitrate fragment policies.
     if (!url.fragment().isEmpty()) {
         return false;
     }
@@ -255,44 +228,30 @@ bool isUsableCapturedUrl(const std::string& value) {
 
 } // namespace
 
-/// The server's own answer to "may this account SAVE this clip" — reported,
-/// and deliberately NOT a veto.
+/// The server's own answer to "may this account SAVE this clip" — reported, and
+/// deliberately NOT a veto.
 ///
-/// It WAS a veto, and it was the reason nothing in this client ever played:
-/// 36 of the 40 captured clips carry `is_download_unlocked: false`, so the
-/// gate refused the whole library before a single byte was fetched. That gate
-/// was added for a reason that no longer holds. Its purpose was to avoid
-/// spending a transfer on a body this client could not play: the captured
-/// media form is *ciphertext* (`m4a-opus` on the progressive CloudFront
-/// distribution, no `ftyp` box in the first bytes), and the old `content_type
-/// == "mp3"` filter rejected 100% of the observed media URLs — so the flag was
-/// the only server-side signal left, and it was read as "the server said no".
+/// It was a veto, and it is why nothing ever played: 36 of 40 captured clips
+/// carry `is_download_unlocked: false`, so the gate refused the whole library
+/// before a byte was fetched. It existed to avoid spending a transfer on an
+/// unplayable body — the captured form is ciphertext (`m4a-opus`, no `ftyp`) and
+/// the old `content_type == "mp3"` filter rejected 100% of observed media — so
+/// the flag was read as "the server said no". Two facts changed that:
 ///
-/// Two facts changed that reading:
+///  * The body is decryptable: `POST /api/mango/rights` returns a content key
+///    wrapped under SHA-256 of the request's own token, and the body is one
+///    AES-128-CTR stream under it (MangoLicense.hpp / MangoCrypto.hpp) — verified
+///    live, and the site's own script does exactly this.
+///  * The flag governs the server's download PRODUCT, not the media. The site
+///    gates its "Download" button on it and prepares files through another route
+///    family (`/api/download/clip/`, `/api/download/clips/zip/prepare`) that this
+///    client never calls: it fetches the same unsigned progressive asset the
+///    account already streams.
 ///
-///  * The body is decryptable. `POST /api/mango/rights` returns a content key
-///    wrapped under `SHA-256` of the request's own token, and the body is one
-///    AES-128-CTR stream under it (see MangoLicense.hpp / MangoCrypto.hpp).
-///    The bytes this gate used to protect the user from are now playable
-///    audio — verified against the live server, and the user's own browser
-///    script does exactly this.
-///  * The flag is about the server's *download product*, not about the media.
-///    The site's own client gates its "Download" button on it and prepares a
-///    downloadable file through a separate route family (`/api/download/clip/`,
-///    `/api/download/clips/zip/prepare`). This client calls none of those:
-///    it fetches the same progressive asset the account already STREAMS, from
-///    the captured CloudFront distribution, unsigned and without a credential.
-///    A lock on the download product is not a lock on the stream the account
-///    is playing right now.
-///
-/// So the flag is no longer a veto — it is recorded, because it is the server's
-/// answer and this client should not pretend it did not get one. What still
-/// refuses is the server itself: the media host answers 403, or the rights
-/// route answers 401, and that refusal is reported to the user.
-///
-/// Deliberately NOT said: that the cause is a download quota. A metered
-/// server-side allowance appears in third-party material and is `[LEAD]`-grade,
-/// so it is not asserted as the explanation — to the log or to the user.
+/// So the flag is recorded, not enforced. What still refuses is the server: a 403
+/// from the media host or a 401 from the rights route, reported to the user.
+/// Deliberately not asserted: a download quota. That is `[LEAD]`-grade
+/// third-party material, not this client's explanation.
 std::optional<QString> SunoDownloader::downloadProductLock(const SunoClip& clip) {
     if (clip.is_download_unlocked.value_or(true)) {
         return std::nullopt;
@@ -315,16 +274,14 @@ SunoDownloader::selectMedia(const SunoClip& clip, const vc::SunoDownloadFormat f
         return std::nullopt;
     }
 
-    // The encrypted form first, which is the order the site's own player
-    // uses: the captured progressive entry is the one every synced clip
-    // carries, and the plain mp3 form is the older capture's.
+    // Encrypted form first, as the site's own player does: the progressive entry
+    // is what every synced clip carries; plain mp3 is the older capture's.
     std::optional<MediaSelection> plain;
     for (const auto& media : clip.media_urls) {
         if (!isUsableCapturedUrl(media.url)) {
             continue;
         }
-        // The presence of `encoding` is what marks a media entry as the
-        // encrypted variant -- the site's own client makes the same test.
+        // `encoding` marks the encrypted variant — the site makes the same test.
         const bool encrypted = !media.encoding.empty();
         const auto extension = extensionFor(media.content_type, encrypted);
         if (!extension) {
@@ -351,17 +308,11 @@ SunoDownloader::selectDownloadUrl(const SunoClip& clip,
     return media->url;
 }
 
-// Deliberately says nothing about which media types exist or might be usable:
-// it only restates the fail-closed decision selectDownloadUrl() already made, so
-// that a dead button is at least an explained one. It also no longer claims
-// "the captured media host" — there is more than one, and this client accepts
-// only one of them, so that phrasing named a thing the user has no way to know
-// about. The mp3-only predicate is an internal filter, not a user-facing
-// concept, and is logged rather than shown.
-//
-// Reached only after the local gates have passed, so the remaining causes are
-// genuinely local: the clip is unfinished, or its media entries are not ones
-// this client will fetch.
+// Restates the fail-closed decision selectDownloadUrl() already made, so a dead
+// button is an explained one. Says nothing about which media types exist or
+// which host is used: the mp3-only predicate is an internal filter, logged rather
+// than shown. Reached after the local gates passed, so the remaining causes are
+// local: the clip is unfinished, or its media is not a form this client fetches.
 QString SunoDownloader::noUsableMediaMessage(const SunoClip& clip) {
     if (clip.status != "complete") {
         return QStringLiteral("This clip is not finished (status: %1), so there is no audio to "
@@ -382,12 +333,10 @@ std::expected<DownloadStarted, QString> SunoDownloader::download(const SunoClip&
     }
 
     // A play request is not a format request. `downloadFormat` is a SAVE
-    // preference, and applying it here made `SaveAndPlay` -- the card's play
-    // gesture, including the already-on-disk shortcut -- refuse with a WAV
-    // setting, silently, because downloadAndPlay() discards the error. Playback
-    // always fetches the progressive stream the account can already play, which
-    // is the only form this client can decrypt and is what the controller already
-    // selects. SaveOnly keeps the preference and keeps this refusal.
+    // preference; applying it here made `SaveAndPlay` refuse with a WAV setting,
+    // silently, because downloadAndPlay() discards the error. Playback always
+    // fetches the progressive stream — the only form this client can decrypt.
+    // SaveOnly keeps the preference and the refusal.
     const auto saveFormat = CONFIG.suno().downloadFormat;
     const auto format = action == DownloadAction::SaveAndPlay ? vc::SunoDownloadFormat::MP3
                                                              : saveFormat;
@@ -398,15 +347,9 @@ std::expected<DownloadStarted, QString> SunoDownloader::download(const SunoClip&
                            "capture-backed."));
     }
 
-    // The server's download-product lock is RECORDED, not enforced. It used to
-    // be a veto, and it refused the entire captured library (36 of 40 clips
-    // carry `is_download_unlocked: false`) before a single byte was fetched,
-    // which is why the play buttons did nothing at all. The reasoning that
-    // justified the veto -- "the body is ciphertext, so do not spend a
-    // transfer on it" -- no longer holds, because the body is decryptable
-    // (MangoLicense.hpp), and the lock governs the server's download product
-    // rather than the streamed asset this client fetches. See
-    // downloadProductLock() for the full argument.
+    // The download-product lock is RECORDED, not enforced: as a veto it refused
+    // the entire captured library (36 of 40 clips are locked) before a byte was
+    // fetched. See downloadProductLock() for why the old reasoning expired.
     if (const auto lock = downloadProductLock(clip)) {
         LOG_INFO("SunoDownloader: clip is locked in Suno's download product ({}); fetching the "
                  "streamed media the account can already play",
@@ -478,24 +421,17 @@ fs::path SunoDownloader::resolveDestPath(const SunoClip& clip, const std::string
     const std::string stem = safeStem(clip.title, clip.id);
     fs::path candidate = dir / (stem + extension);
 
-    // Two clips that share a title must not share a file, or a batch silently
-    // overwrites the first with the second. The plain name counts as taken
-    // when any other clip has already been handed it -- whether or not its
-    // bytes have landed -- and the unique clip id breaks the tie.
+    // Two clips sharing a title must not share a file, or a batch silently
+    // overwrites the first with the second: the plain name counts as taken once
+    // another clip holds it, and the clip id breaks the tie. Deliberately NOT
+    // keyed on fs::exists() — a file from an earlier session must still be
+    // reused, and probing here would make the path depend on whether our own
+    // bytes had landed, so the transfer and the sidecar writers could disagree.
     //
-    // Deliberately NOT keyed on fs::exists(): a file left by an earlier
-    // session must still be reused, because that is the "already downloaded"
-    // shortcut downloadAndPlay depends on, and probing the filesystem here
-    // would make the answer depend on whether this clip's own bytes have
-    // arrived yet -- so the transfer and the sidecar writers, which run on
-    // either side of that moment, could disagree about the path.
-    //
-    // The key is lowercased, because APFS and NTFS compare paths
-    // case-insensitively and this map does not: `Song.mp3` and `song.mp3` are
-    // the SAME file on both, but two different keys here, so the second clip
-    // would be handed a path the first one already owns and the first would be
-    // silently clobbered. The filesystem owns that comparison, not the
-    // sanitizer, which is why it is fixed here and not in sanitizeFilename.
+    // The key is lowercased because APFS and NTFS compare case-insensitively:
+    // `Song.mp3` and `song.mp3` are one file but two keys here, and the second
+    // clip would clobber the first. That comparison belongs to the filesystem,
+    // not to sanitizeFilename.
     const auto claim = [](const fs::path& path) {
         std::string key = path.string();
         std::ranges::transform(key, key.begin(),
@@ -503,47 +439,31 @@ fs::path SunoDownloader::resolveDestPath(const SunoClip& clip, const std::string
         return key;
     };
 
-    // T0169: the stale-file half of the tie-break. `destOwner_` only knows about
-    // clips THIS process has handed paths to, so a plain-named file left by an
-    // EARLIER session is invisible to it -- and a different clip whose title
-    // matches then gets handed the same path and silently overwrites it, which
-    // is data loss with no error and no user visible anywhere.
-    //
-    // Reading the embedded SUNO_ID closes it without changing the filename: the
-    // "already downloaded" shortcut that downloadAndPlay depends on still works
-    // for the clip that really owns the file, and a foreign file no longer
-    // counts as taken-by-us.
-    //
-    // Deliberately NOT keyed on fs::exists() for THIS clip's claim, because
-    // probing the filesystem for whether our own bytes have landed would make
-    // the answer depend on transfer timing: the transfer and the sidecar
-    // writers run on either side of that moment and would then disagree about
-    // the path. Only a FOREIGN identification is allowed to move candidate;
-    // ours never is.
+    // T0169: the stale-file half of the tie-break. `destOwner_` only knows paths
+    // THIS process handed out, so a plain-named file from an EARLIER session is
+    // invisible and a matching title silently overwrites it — data loss with no
+    // error anywhere. Reading the embedded SUNO_ID closes it without renaming:
+    // the "already downloaded" shortcut still works for the real owner, and a
+    // foreign file stops counting as taken-by-us. Only a FOREIGN match may move
+    // `candidate`; ours never may, because that would make the path depend on
+    // transfer timing.
     if (!destOwner_.contains(claim(candidate))) {
         if (const auto embedded = embeddedSunoId(candidate); embedded && *embedded != clip.id) {
-            // Someone else's file, and it is not ours to overwrite. Fall through
-            // to the id-suffixed name below rather than reusing it.
+            // Someone else's file: fall through to the id-suffixed name.
             destOwner_.emplace(claim(candidate), *embedded);
             candidate = dir / (stem + "-" + vc::file::sanitizeFilename(clip.id) + extension);
         } else if (embedded) {
-            // Our own file from a previous session: reuse the plain name, which
-            // is the shortcut's entire job.
-            //
-            // Deliberately does NOT claim `destOwner_` here. That map answers
-            // "is this name taken by another clip", and recording ourselves
-            // would make the disambiguation block two lines below see the name
-            // as taken and rename it -- one inbound clip silently getting a
-            // suffixed file and losing the reuse it was entitled to.
+            // Our own file from a previous session: reuse the plain name.
+            // Deliberately does NOT claim `destOwner_`: recording ourselves would
+            // make the block below see the name as taken and rename it, losing
+            // the reuse this clip is entitled to.
             candidate = dir / (stem + extension);
         }
     }
     if (destOwner_.contains(claim(candidate))) {
-        // clip.id is sanitized because it is interpolated into a path here, and
-        // ClipParser::parseClip validates only that it is non-empty -- so an id
-        // containing "../" would otherwise write outside the download directory.
-        // Remote data reaching a path unsanitized is the exact bar at which this
-        // matters; a hostile upstream is a real possibility for a scraped id.
+        // clip.id is sanitized because it lands in a path and ClipParser only
+        // validates non-emptiness: an id containing "../" would write outside the
+        // download directory.
         candidate = dir / (stem + "-" + vc::file::sanitizeFilename(clip.id) + extension);
     }
     destOwner_.emplace(claim(candidate), clip.id);
@@ -555,9 +475,8 @@ fs::path SunoDownloader::defaultDestPathFor(const std::string& clipId) const {
     if (const auto known = destByClip_.find(clipId); known != destByClip_.end()) {
         return known->second;
     }
-    // Claims nothing: a lyrics fetch can arrive for a clip this downloader
-    // never saved, and it must not steal a destination from a download that
-    // has not happened yet.
+    // Claims nothing: a lyrics fetch can arrive for a clip this downloader never
+    // saved, and must not steal a destination from a pending download.
     const auto clip = resolveClip({}, db_, clipId);
     // The same extension the transfer would use, so the sidecar a lyrics
     // fetch writes lands beside the file it belongs to.
@@ -576,12 +495,10 @@ void SunoDownloader::enqueueAudio(const SunoClip& clip,
                                   const MediaSelection& media,
                                   const DownloadAction action) {
     if (const auto live = pendingClips_.find(clip.id); live != pendingClips_.end()) {
-        // A live job already owns this clip id and DownloadQueue rejects a
-        // second one for it. The pre-fix branch overwrote the live request's
-        // completion record and then erased it, so the in-flight transfer
-        // finished with no tag, no sidecar and no announcement. Escalate the
-        // live request instead: SaveAndPlay wins, because escalating a save
-        // into a play is the only direction a later request may move it.
+        // A live job owns this clip id and DownloadQueue rejects a second. The
+        // old branch overwrote and then erased the live completion record, so the
+        // transfer finished untagged and unannounced. Escalate instead:
+        // SaveAndPlay wins, the only direction a later request may move it.
         if (action == DownloadAction::SaveAndPlay) {
             live->second.action = DownloadAction::SaveAndPlay;
         }
@@ -605,45 +522,32 @@ void SunoDownloader::handleItemState(const std::string& clipId, DownloadState st
 
     switch (state) {
         case DownloadState::Completed: {
-            // T0037: the tagging and both sidecar writes moved off the GUI
-            // thread. They are blocking file I/O -- TagLib rewrites the file's
-            // ID3 container -- and this runs once per completed download, so a
-            // batch froze the UI once per clip for the length of a tag write.
-            //
+            // T0037: tagging and both sidecar writes moved off the GUI thread.
+            // They are blocking I/O (TagLib rewrites the ID3 container) and run
+            // once per completed download, so a batch froze the UI per clip.
             // `pending` is copied into the closure, so the worker never reads
-            // pendingClips_, which the next completion may already be mutating.
-            //
-            // The ordering guarantee the original comment described is
-            // preserved and is the reason addAndPlay is in the completion half:
-            // the file, its tags and its sidecars are all in place before the
-            // path reaches the audio engine, so a synchronous lyrics fetch
-            // triggered from addAndPlay() finds a complete download directory.
+            // pendingClips_ while the next completion mutates it. addAndPlay stays
+            // in the completion half so the file, tags and sidecars are all in
+            // place before the path reaches the audio engine.
             const bool play = pending.action == DownloadAction::SaveAndPlay;
             const QString clipIdQt = QString::fromStdString(clipId);
             const fs::path destPath = pending.destPath;
 
-            // An encrypted body is not audio yet: the bytes on disk are the
-            // server's ciphertext, and only the content key turns them into
-            // a container a player can open. The key comes from the server,
-            // so this cannot be finished here -- it continues when the key
-            // arrives.
+            // An encrypted body is ciphertext until the content key arrives; the
+            // key comes from the server, so finishing continues in the callback.
             if (pending.encrypted) {
                 fetchContentKey(clipId, pending, play);
                 break;
             }
-            // The worker closure captures `this`, which is safe HERE ONLY because the
-            // destructor body quits and joins finalizeThread_ before any member
-            // is destroyed: a job is therefore either fully executed while the
-            // object is still whole, or discarded when the thread's event loop
-            // stops. Do not move this closure anywhere that outlives that join --
-            // a queued lambda running on a destroyed object is the T0032 bug, and
-            // a QPointer guard would not fix it, since reading the QPointer from
-            // the worker races the destruction it is meant to observe.
-            //
-            // tagAudioFile and saveMetadataSidecar are static and take the
-            // resolved path precisely so this closure touches no mutable member:
-            // destByClip_/destOwner_ are GUI-thread state and reading them here
-            // would be a second, quieter race.
+            // The closure captures `this`, safe HERE ONLY because the destructor
+            // quits and joins finalizeThread_ before any member dies: a job either
+            // runs while the object is whole or is discarded with the event loop.
+            // Do not move it anywhere that outlives the join — a queued lambda on
+            // a destroyed object is the T0032 bug, and a QPointer guard cannot fix
+            // it because reading the QPointer from the worker races the death it
+            // is meant to observe. tagAudioFile/saveMetadataSidecar are static and
+            // take the resolved path so this touches no mutable member:
+            // destByClip_/destOwner_ are GUI-thread state and a second, quieter race.
             runFinalize([this, pending, clipIdQt, destPath, play]() {
                 tagAudioFile(pending.destPath, pending.clip);
                 saveMetadataSidecar(destPath, pending.clip);
@@ -664,12 +568,9 @@ void SunoDownloader::handleItemState(const std::string& clipId, DownloadState st
 
 namespace {
 
-/// Decrypts an encrypted media body in place.
-///
-/// The body is one AES-128-CTR stream, so it is decrypted a chunk at a time
-/// and written to a sibling file; the original is replaced only once the
-/// decrypted file is complete. A crash therefore leaves either the encrypted
-/// body or the decrypted one, never half of each.
+/// Decrypts an encrypted media body in place: one AES-128-CTR stream, chunk at a
+/// time into a sibling file, swapped in only when complete. A crash leaves either
+/// the encrypted body or the decrypted one, never half of each.
 bool decryptMediaBody(const fs::path& path, const ContentKey& key) {
     std::error_code ec;
     std::unique_ptr<CtrStream> stream;
@@ -683,14 +584,11 @@ bool decryptMediaBody(const fs::path& path, const ContentKey& key) {
     }
 
     const fs::path target = path.string() + ".decrypting";
-    // The whole read/write pass is its own scope, and the upload of the
-    // decrypted file happens only after BOTH handles are closed. That is not
-    // tidiness: Windows refuses to remove or rename a file that still has an
-    // open handle, so the previous version -- which swapped the file in while
-    // `source` was still open -- failed every encrypted download with
-    // "Access is denied" on that platform while passing on POSIX. The
-    // encrypted-body test is the regression guard; it is the reason the
-    // Windows lane was red.
+    // The read/write pass is its own scope so the swap happens only after BOTH
+    // handles close: Windows refuses to remove or rename a file with an open
+    // handle, so swapping while `source` was open failed every encrypted download
+    // with "Access is denied" there while passing on POSIX. The encrypted-body
+    // test is the regression guard.
     {
         QFile source(QString::fromStdString(path.string()));
         if (!source.open(QIODevice::ReadOnly)) {
@@ -721,11 +619,9 @@ bool decryptMediaBody(const fs::path& path, const ContentKey& key) {
                 return false;
             }
         }
-        // The container check. A wrong key or a corrupted body decrypts to
-        // bytes that are not a container, and writing them under an .m4a name
-        // would leave the user with a file no player can open and no reason
-        // why. The two magics are the ones the media forms use: an ISO base
-        // media file ("ftyp" at offset 4) and an EBML/WebM header.
+        // Container check: a wrong key or corrupt body decrypts to non-container
+        // bytes, and an .m4a no player can open explains nothing. The two magics
+        // are the media forms': ISO base media ("ftyp" at offset 4) and EBML/WebM.
         const bool mp4 = head.size() >= 8 && head.mid(4, 4) == QByteArrayLiteral("ftyp");
         const bool webm = head.size() >= 4 && head.left(4) == QByteArrayLiteral("\x1a\x45\xdf\xa3");
         if (!mp4 && !webm) {
@@ -743,9 +639,9 @@ bool decryptMediaBody(const fs::path& path, const ContentKey& key) {
         }
     }
 
-    // Swap the decrypted file in. The target is this downloader's own file and
-    // the replacement is already complete, so removing it first cannot lose
-    // anything: the worst case is that the body stays encrypted.
+    // Swap in the decrypted file. The target is ours and the replacement is
+    // complete, so removing it first cannot lose anything: worst case the body
+    // stays encrypted.
     std::filesystem::remove(path, ec);
     ec.clear();
     std::filesystem::rename(target, path, ec);
@@ -763,21 +659,12 @@ bool decryptMediaBody(const fs::path& path, const ContentKey& key) {
 void SunoDownloader::fetchContentKey(const std::string& clipId,
                                     const PendingDownload& pending,
                                     const bool play) {
-    // A key the server granted less than an hour ago is reused rather than
-    // requested again. Two reasons, both measured:
-    //
-    //  * The site's own license client does exactly this: it caches one key per
-    //    clip for CONTENT_KEY_CACHE_TIME = 3 600 000 ms and reports whether the
-    //    key came from the cache or the network. Replaying a clip there is one
-    //    network call per hour, not one per play.
-    //  * This client processes authenticated requests at one per second
-    //    (SunoClient's queue timer), so a batch of N clips already issues N
-    //    sequential license calls. Not fetching a key it already holds is the
-    //    only part of that this downloader owns.
-    //
-    // The key itself belongs to the CLIP, not to the session: the license is
-    // wrapped under a token, but what comes out is the media's content key, so
-    // an entry stays correct across a bearer refresh.
+    // A key granted under an hour ago is reused. Both reasons are measured: the
+    // site's own license client caches one key per clip for
+    // CONTENT_KEY_CACHE_TIME = 3 600 000 ms, and this client paces authenticated
+    // requests at one per second, so a batch of N clips already issues N licence
+    // calls. The key belongs to the CLIP, not the session — the licence is wrapped
+    // under a token but the media key that comes out survives a bearer refresh.
     if (const auto cached = contentKeys_.find(clipId); cached != contentKeys_.end()) {
         if (std::chrono::steady_clock::now() - cached->second.fetchedAt < kContentKeyTtl) {
             LOG_INFO("SunoDownloader: reusing a cached content key (under an hour old)");
@@ -835,10 +722,9 @@ void SunoDownloader::tagAudioFile(const fs::path& path, const SunoClip& clip) {
 
     if (ext == ".mp3") {
         TagLib::MPEG::File f(path.c_str());
-        // TagLib hands back a null tag when the file will not open, and a
-        // download that renamed into place on an HTTP 200 is not guaranteed
-        // to be a readable MPEG stream. Every write below would be through
-        // that null pointer.
+        // TagLib returns a null tag when the file will not open, and a rename on
+        // HTTP 200 does not guarantee a readable MPEG stream: every write below
+        // would go through that null pointer.
         if (!f.isValid()) {
             LOG_WARN("SunoDownloader: a file is not a readable MPEG file; left untagged");
             return;
@@ -894,10 +780,8 @@ void SunoDownloader::tagAudioFile(const fs::path& path, const SunoClip& clip) {
         tag->setAlbum(TagLib::String("Suno AI Generations", TagLib::String::UTF8));
         tag->setComment(TagLib::String(clip.id, TagLib::String::UTF8));
 
-        // The same custom metadata the MP3 branch writes, as freeform atoms.
-        // "----:mean:name" is the key shape iTunes uses for a freeform atom
-        // ("com.apple.iTunes" is the mean, the name is the field), and it is
-        // what a player reads back.
+        // Same metadata as the MP3 branch, as freeform atoms.
+        // "----:mean:name" is the key shape a player reads back.
         const auto setCustom = [&](const char* name, const std::string& value) {
             tag->setItem(TagLib::String(std::string("----:com.apple.iTunes:") + name),
                          TagLib::MP4::Item(TagLib::StringList{
@@ -966,16 +850,12 @@ std::optional<std::string> SunoDownloader::embeddedSunoId(const fs::path& path) 
                 const auto* txxx =
                     dynamic_cast<const TagLib::ID3v2::UserTextIdentificationFrame*>(frame);
                 if (txxx && txxx->description().upper() == "SUNO_ID") {
-                    // fieldList()[1], NOT fieldList().toString(). A TXXX frame's
-                    // text list is ["SUNO_ID", "<the value>"] -- the description is
-                    // field 0 -- so toString() renders "SUNO_ID <value>" and could
-                    // never equal a clip id, while [1] is exactly what the tagger
-                    // put there. Reading what was written, not a rendering of it.
-                    //
-                    // The size check is T0202: a frame with a description and no
-                    // value is legal ID3, and indexing [1] on it read past the end
-                    // of the list. Keep looking rather than returning -- a later
-                    // TXXX may be the well-formed one.
+                    // fieldList()[1], NOT fieldList().toString(): a TXXX list is
+                    // ["SUNO_ID", "<value>"], so toString() renders
+                    // "SUNO_ID <value>" and could never equal a clip id. The size
+                    // check is T0202 — a description with no value is legal ID3 and
+                    // indexing [1] read past the end. Keep looking: a later TXXX may
+                    // be the well-formed one.
                     const TagLib::StringList fields = txxx->fieldList();
                     if (fields.size() < 2) {
                         continue;
@@ -987,8 +867,8 @@ std::optional<std::string> SunoDownloader::embeddedSunoId(const fs::path& path) 
         }
 
         if (lower == ".flac") {
-            // Same FLAC::File + xiphComment() API the tagger writes through, so
-            // the reader and writer cannot disagree about where the field lives.
+            // Same FLAC::File + xiphComment() the tagger writes through, so reader
+            // and writer cannot disagree about where the field lives.
             TagLib::FLAC::File f(path.c_str());
             if (!f.isValid()) {
                 return std::nullopt;
@@ -1005,11 +885,9 @@ std::optional<std::string> SunoDownloader::embeddedSunoId(const fs::path& path) 
         }
         return std::nullopt;
     } catch (const std::exception& e) {
-        // A malformed tag is not an error worth failing a download over: the
-        // file is simply not identifiable, which resolveDestPath treats the
-        // same way it treats a file with no id at all. Log at DEBUG so an
-        // OOM/bad_alloc (a std::exception) is not silently indistinguishable
-        // from a malformed tag.
+        // A malformed tag must not fail a download: the file is simply not
+        // identifiable, which resolveDestPath treats like a file with no id. DEBUG
+        // so an OOM/bad_alloc is not silently indistinguishable from a bad tag.
         LOG_DEBUG("SunoDownloader: failed to read SUNO_ID tag: {}", e.what());
         return std::nullopt;
     } catch (...) {
@@ -1039,12 +917,10 @@ bool SunoDownloader::addAndPlay(const fs::path& path, const std::string& clipId)
         return false;
     }
 
-    // jumpTo() selects, it does not start: onPlaylistCurrentChanged() only
-    // resumes a transport that was already Playing (a skip while paused must
-    // stay paused). A play request from a stopped Library is exactly the case
-    // that rule leaves silent -- the file is loaded, the queue points at it,
-    // and no audio starts. addAndPlay() therefore has to ask for playback,
-    // which is what its name has always promised.
+    // jumpTo() selects, it does not start: onPlaylistCurrentChanged() only resumes
+    // a transport already Playing, so a skip while paused stays paused. A play
+    // request from a stopped Library is exactly the case left silent, so this must
+    // ask for playback.
     audioEngine_->play();
 
     emit playbackReady(QString::fromStdString(clipId));
@@ -1066,9 +942,8 @@ void SunoDownloader::saveLyricsSidecar(const std::string& clipId,
         return;
     }
 
-    // Derived from the audio path, not from a second sanitize-and-append, so a
-    // disambiguated destination (two clips sharing a title) still gets its
-    // lyrics written next to the file it belongs to.
+    // Derived from the audio path, not a second sanitize-and-append, so a
+    // disambiguated destination still gets its lyrics beside its own file.
     fs::path audioPath = defaultDestPathFor(clipId);
     if (!fs::exists(audioPath)) {
         return;
@@ -1102,17 +977,11 @@ void SunoDownloader::saveLyricsSidecar(const std::string& clipId,
 }
 
 void SunoDownloader::saveMetadataSidecar(fs::path audioPath, const SunoClip& clip) {
-    // T0037: takes the already-resolved audio path instead of calling
-    // resolveDestPath() itself. resolveDestPath reads destByClip_/destOwner_,
-    // which are GUI-thread members; a sidecar write now runs on the finalize
-    // thread, and reading them from there would be a data race. The caller
-    // already resolved the path on the GUI thread (handleItemState), so this is
-    // a removal of duplicated work, not a new responsibility.
-    //
-    // replace_extension on that path: the sidecar can only ever land beside the
-    // file it describes, disambiguated or not. Taken by value because
-    // replace_extension mutates in place and the caller's copy is not ours to
-    // rewrite.
+    // T0037: takes the already-resolved path instead of calling resolveDestPath(),
+    // which reads the GUI-thread destByClip_/destOwner_ — a data race from the
+    // finalize thread. replace_extension keeps the sidecar beside its own file,
+    // disambiguated or not; the parameter is by value because replace_extension
+    // mutates in place and the caller's copy is not ours to rewrite.
     fs::path sidecar = audioPath.replace_extension(".txt");
 
     std::ofstream file(sidecar);

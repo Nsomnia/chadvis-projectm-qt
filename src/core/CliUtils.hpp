@@ -2,11 +2,7 @@
  * @file CliUtils.hpp
  * @brief Command-line interface utilities with color support.
  *
- * Provides color output, formatted help text, and smart error handling
- * for a premium CLI experience. Respects NO_COLOR environment variable.
- *
- * @author ChadVis Agent
- * @version 1337.0 (Rizz Mode Edition)
+ * Colour output, help text and error handling for the CLI. Respects NO_COLOR.
  */
 
 #pragma once
@@ -21,9 +17,7 @@
 
 namespace vc {
 
-/**
- * @brief ANSI color codes for terminal output
- */
+/// ANSI colour codes for terminal output
 namespace CliColor {
     // Check if colors should be used (respects NO_COLOR)
     bool shouldUseColor();
@@ -57,142 +51,88 @@ namespace CliColor {
     inline const char* underline() { return shouldUseColor() ? "\033[4m" : ""; }
 } // namespace CliColor
 
-/**
- * @brief CLI output helpers
- */
+/// CLI output helpers
 namespace Cli {
-    /**
-     * @brief Application version, from the build-time CHADVIS_VERSION definition.
-     *
-     * version.txt at the repository root is the single source of truth; CMake
-     * validates it into PROJECT_VERSION and forwards it as a compile
-     * definition. The user config is deliberately NOT consulted: the version
-     * is a build-time fact, and a user-editable file would make it spoofable.
-     */
+    /// Application version, from the build-time CHADVIS_VERSION definition.
+    /// version.txt is the single source of truth (CMake validates it into
+    /// PROJECT_VERSION); the user config is deliberately not consulted, being
+    /// user-editable and therefore spoofable.
     [[nodiscard]] std::string_view version();
 
-    /**
-     * @brief Build the `--version` banner, byte-for-byte as it is emitted.
-     *
-     * Lives here instead of in Application so the text that reaches stdout is
-     * testable without capturing a stream; printVersion() only streams it.
-     */
+    /// Build the `--version` banner byte-for-byte as emitted; here rather than in
+    /// Application so the text is testable without capturing stdout.
     [[nodiscard]] std::string versionBanner();
 
-    /**
-     * @brief Print an error message with red highlighting
-     */
+    /// Print an error message in red
     void printError(std::string_view message);
     
-    /**
-     * @brief Print a warning message with yellow highlighting
-     */
+    /// Print a warning in yellow
     void printWarning(std::string_view message);
     
-    /**
-     * @brief Print a success message with green highlighting
-     */
+    /// Print a success message in green
     void printSuccess(std::string_view message);
     
-    /**
-     * @brief Print an info message with blue highlighting
-     */
+    /// Print an info message in blue
     void printInfo(std::string_view message);
     
-    /**
-     * @brief Print a header/banner with styling
-     */
+    /// Print a styled header/banner
     void printHeader(std::string_view title);
     
-    /**
-     * @brief Print a section header
-     */
+    /// Print a section header
     void printSection(std::string_view title);
     
-    /**
-     * @brief Print an option with description
-     */
+    /// Print an option line with its description
     void printOption(std::string_view flags, std::string_view description, 
                      std::optional<std::string_view> defaultVal = std::nullopt);
     
-    /**
-     * @brief Print an unknown flag error with suggestions
-     */
+    /// Print an unknown-flag error with suggestions
     void printUnknownFlagError(std::string_view flag, 
                                std::initializer_list<std::string_view> suggestions);
     
-	/** 
-	 * @brief Find closest matching flag for typo correction
-	 */
+	/// Find the closest matching flag for typo correction
 	std::optional<std::string> findClosestMatch(
 		std::string_view input,
 		std::initializer_list<std::string_view> candidates);
 
-	/**
-	 * @brief Find closest matching flag for typo correction (span overload)
-	 */
+	/// Span overload of the typo-correction match
 	std::optional<std::string> findClosestMatch(
 		std::string_view input,
 		std::span<const std::string_view> candidates);
     
-    /**
-     * @brief Format a boolean value for display
-     */
+    /// Format a boolean for display
     inline std::string formatBool(bool value) {
         return value ? std::string(CliColor::green()) + "yes" + CliColor::reset()
                      : std::string(CliColor::red()) + "no" + CliColor::reset();
     }
     
-    /**
-     * @brief Format a file path for display
-     */
+    /// Format a file path for display
     std::string formatPath(const std::filesystem::path& path);
     
-    /**
-     * @brief Generate shell completion script
-     *
-     * T0207: flag lists are expanded from CliArgs.inc, so completion can
-     * never go stale when a flag is added.
-     */
+    /// Generate a shell completion script. Flag lists expand from CliArgs.inc, so
+    /// completion cannot go stale (T0207).
     void generateCompletionScript(std::string_view shell);
 
-    /**
-     * @brief The CliArgs.inc table as data, in table order (T0207).
-     *
-     * Single source of truth for --help, --help <topic>, and shell
-     * completion: adding a flag to CliArgs.inc is sufficient, no
-     * hand-written list to drift.
-     */
+    /// The CliArgs.inc table as data, in table order (T0207): single source for
+    /// --help, --help <topic> and completion, so nothing can drift.
     [[nodiscard]] const std::vector<CliArg>& cliArgTable();
 
-    /**
-     * @brief "-p, --preset <value>" / "--debug" — flags display for help.
-     *
-     * Value hints are derived from the arg type (INT/FLOAT <n>,
-     * STRING <value>, PATH <path>); BOOL flags show no hint.
-     */
+    /// "-p, --preset <value>" / "--debug" — flags as help displays them. Value
+    /// hints come from the arg type (INT/FLOAT <n>, STRING <value>, PATH <path>);
+    /// BOOL flags show none.
     [[nodiscard]] std::string formatFlags(const CliArg& arg);
 
-    /**
-     * @brief Print one table entry: the flag line plus a negation line
-     * for BOOL flags that have one ("Disable ..." derived from helpText).
-     */
+    /// Print one entry: the flag line plus, for BOOL flags that have one, a
+    /// negation line derived from helpText.
     void printCliArg(const CliArg& arg);
 
-    /**
-     * @brief Print every table entry in `section` (T0207).
-     */
+    /// Print every table entry in `section` (T0207)
     void printOptionsForSection(std::string_view section);
 } // namespace Cli
 
-/**
- * @brief Help topic system for detailed documentation
- */
+/// Help topic system for detailed documentation
 class HelpSystem {
 public:
-    /**
-     * @brief Available help topics
-     */
+    /// Available help topics
     enum class Topic {
         General,
         Audio,
@@ -205,24 +145,16 @@ public:
         All
     };
     
-    /**
-     * @brief Print help for a specific topic
-     */
+    /// Print help for a specific topic
     static void printHelp(Topic topic);
     
-    /**
-     * @brief Parse topic from string
-     */
+    /// Parse a topic from a string
     static std::optional<Topic> parseTopic(std::string_view name);
     
-    /**
-     * @brief Get topic name
-     */
+    /// Topic display name
     static std::string_view topicName(Topic topic);
     
-    /**
-     * @brief List all available topics
-     */
+    /// List all available topics
     static void listTopics();
 };
 

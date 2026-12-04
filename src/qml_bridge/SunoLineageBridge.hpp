@@ -1,17 +1,15 @@
 #pragma once
 // SunoLineageBridge.hpp - the lineage view's one contact with C++.
 //
-// It is a separate QML singleton rather than another section of `SunoBridge` on
-// purpose: `SunoBridge` already owns the library, the transport borrow, the
-// mutation channel and the download latch, and a lineage query is none of those.
-// The heavy lifting lives in `vc::suno::lineage` (pure, headless-tested); this
-// class only decides WHICH clips to fingerprint, WHEN a rebuild is allowed, and
-// how a graph becomes a list of QVariantMaps.
+// A separate singleton, not another `SunoBridge` section: that object already owns
+// the library, transport, mutations and downloads. The work lives in
+// `vc::suno::lineage` (pure, headless-tested); this decides WHICH clips to
+// fingerprint, WHEN a rebuild may run, and how a graph becomes QVariantMaps.
 //
-// Two kinds of edge reach the view and they are never blended:
-//   * remote   - `GET /clips/{id}/attribution` said so. Refreshed on request.
-//   * inferred - ChadVis compared titles, styles, descriptions, model and age.
-//                 Rebuilt wholesale, presented as a guess, removable by the user.
+// Two edge kinds reach the view and are never blended:
+//   * remote   - `GET /clips/{id}/attribution` said so; refreshed on request.
+//   * inferred - compared titles, styles, descriptions, model, age. Rebuilt
+//                wholesale, presented as a guess, removable by the user.
 
 #include <QObject>
 #include <QString>
@@ -117,9 +115,8 @@ public:
     int lastRebuildMs() const { return lastRebuildMs_; }
 
 public slots:
-    /// Fingerprint the cached library and replace every inferred edge. Refuses
-    /// while a library sync is in flight, because a partial cache would produce a
-    /// partial graph that then looks like a real answer.
+    /// Fingerprint the cached library and replace every inferred edge. Refused while
+    /// a library sync runs: a partial cache yields a partial graph that looks real.
     Q_INVOKABLE void rebuild();
     /// Make `clipId` the graph's centre. Idempotent; costs one SQL read.
     Q_INVOKABLE void focusClip(const QString& clipId);
@@ -127,8 +124,8 @@ public slots:
     Q_INVOKABLE void clearInferred();
     /// Ask the server what this clip derives from and record it as `remote`.
     Q_INVOKABLE void fetchRemoteAncestry(const QString& clipId);
-    /// Drop one inferred edge the user says is wrong. A remote edge is refused:
-    /// the server's attribution is a fact, the heuristic is a guess.
+    /// Drop one inferred edge the user flags. Remote edges are refused: the
+    /// server's attribution is a fact, the heuristic is a guess.
     Q_INVOKABLE void rejectEdge(const QString& parentId);
     Q_INVOKABLE void setWeight(const QString& key, double value);
     Q_INVOKABLE void resetWeights();
@@ -150,9 +147,8 @@ private:
     void persistWeights();
     void loadWeights();
     void handleAttribution(QNetworkReply* reply, const QString& clipId);
-    /// Drop the store and the published graph. Called when the controller is
-    /// replaced; it lives here rather than at the call site so a signal is emitted
-    /// from inside the object that owns the state.
+    /// Drop the store and the graph when the controller is replaced. Here rather
+    /// than at the call site so the signal comes from the owner of the state.
     void detachController();
 
     static vc::suno::SunoController* s_controller;

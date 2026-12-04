@@ -1,10 +1,9 @@
 #pragma once
 // FrameGrabber.hpp - recorded frame queue
 //
-// The pixels themselves are produced by VisualizerRenderer, which reads them
-// out of framebuffer 0 where projectM draws. This class owns the ownership
-// hand-off to the encoder worker and the row-order convention that the encoder
-// expects, nothing else.
+// VisualizerRenderer produces the pixels from framebuffer 0 where projectM draws.
+// This class owns only the hand-off to the encoder worker and the row-order
+// convention the encoder expects.
 
 #include <atomic>
 #include <condition_variable>
@@ -28,10 +27,9 @@ public:
     FrameGrabber();
     ~FrameGrabber();
 
-    // glReadPixels returns rows from the bottom of the framebuffer upwards.
-    // Every consumer of a frame here (the RGBA upload into libavcodec, QImage)
-    // wants top-down rows, so this flip is not optional: without it the encoded
-    // file plays upside down.
+    // glReadPixels returns rows bottom-up; every consumer here (the RGBA upload into
+    // libavcodec, QImage) wants top-down, so the flip is not optional or the file
+    // plays upside down.
     static void flipImage(std::vector<u8>& data, u32 width, u32 height);
 
     // Get next frame (blocking)

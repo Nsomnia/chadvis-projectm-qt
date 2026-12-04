@@ -1,12 +1,8 @@
-/**
- * @file AudioSettings.qml
- * @brief Settings section: audio engine (sample rate, device, buffer)
- *
- * Every control here is wired to the engine. Before this was true the device
- * field was a hardcoded AppTextField reading "default" with no binding and no
- * handler, and the buffer row was labelled "(ms)" over a value that is a sample
- * count and that nothing read.
- */
+// Settings section: audio engine (sample rate, device, buffer).
+//
+// Every control here is wired to the engine. The device field used to be a
+// hardcoded text field reading "default" with no binding, and the buffer row
+// was labelled in ms over a value that is a sample count nothing read.
 
 import QtQuick
 import QtQuick.Layouts
@@ -52,9 +48,8 @@ ColumnLayout {
             enabled: SettingsBridge.audioDevicesAvailable
             currentIndex: {
                 // audioDevice holds the persisted value, which for the system
-                // default is the sentinel "default" rather than the row's display
-                // label. index 0 IS that row, so falling back to it is the
-                // correct answer and not a coincidence.
+                // default is the sentinel "default" rather than a display label.
+                // Index 0 is that row, so falling back to it is correct.
                 var idx = SettingsBridge.audioDevices.indexOf(SettingsBridge.audioDevice)
                 return idx >= 0 ? idx : 0
             }
@@ -62,8 +57,8 @@ ColumnLayout {
         }
     }
 
-    // Always visible. A device control that cannot select a device, or that only
-    // takes effect on the next launch, has to say which it is.
+    // Always visible: a device control that cannot select a device, or that only
+    // takes effect next launch, has to say which it is.
     Text {
         Layout.fillWidth: true
         text: SettingsBridge.audioDeviceNotice
@@ -75,8 +70,8 @@ ColumnLayout {
     SettingSpinRow {
         label: "Audio Buffer (samples)"
         // The stored value is an interleaved sample count, so the range is the
-        // conversion window's own range. The engine clamps to it, and the status
-        // line below reports the window it is really using.
+        // conversion window's own range. The engine clamps to it; the status
+        // line below reports the window actually in use.
         from: 4096; to: 16384; stepSize: 256
         value: SettingsBridge.audioBufferSize
         onValueMoved: (val) => {
@@ -95,8 +90,8 @@ ColumnLayout {
         wrapMode: Text.WordWrap
     }
 
-    // Live output status. The sink rate is the platform's choice, so this is the
-    // only place the effect of the sample-rate preference becomes visible.
+    // Live output status: the sink rate is the platform's choice, so this is the
+    // only place the sample-rate preference visibly takes effect.
     Text {
         Layout.fillWidth: true
         visible: SettingsBridge.audioOutputStatus.length > 0

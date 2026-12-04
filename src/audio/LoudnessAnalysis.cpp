@@ -11,72 +11,47 @@ namespace vc::loudness {
 
 namespace {
 
-// ─────────────────────────────────────────────────────────────────────────────
-// K-weighting: BS.1770-4's normative analogue parameters.
-//
-// These are the primary source. BS.1770 publishes the 48 kHz direct-form
-// coefficients in Tables 1 and 2 as a convenience, but the recommendation is
-// explicit that other rates "should be chosen to provide the same frequency
-// response that the specified filter provides at 48 kHz" -- i.e. the frequency
-// response is the specification and the coefficient table is one realisation of
-// it. Deriving from the analogue parameters is the faithful reading, not a
-// shortcut.
-//
-// Derived at 48000 Hz these reproduce the published tables to 9e-16 (pre-filter b
-// and a) and 2e-16 (RLB a), checked against the published literals directly.
-// ─────────────────────────────────────────────────────────────────────────────
+// ── K-weighting: BS.1770-4's normative analogue parameters ──
+// The frequency response is the specification and the 48 kHz tables are one
+// realisation of it, so deriving at any rate is the faithful reading. Derived at
+// 48000 Hz these reproduce Tables 1 and 2 to 9e-16 (pre-filter) and 2e-16 (RLB).
 
 /// BS.1770-4 Table 1, stage-1 shelving filter: f0, gain, Q.
 constexpr f64 kPreFilterF0Hz = 1681.974450955533;
 constexpr f64 kPreFilterGainDb = 3.999843853973347;
 constexpr f64 kPreFilterQ = 0.7071752369554196;
 
-/// The exponent BS.1770's own derivation applies to the shelf gain when forming
-/// the numerator's intermediate term.
-///
-/// Validated rather than guessed: it is the value that reproduces the published
-/// Table 1 to 9e-16. Worth being explicit that the resulting DC gain is 0.99996
-/// rather than exactly 1.0 -- b0+b1+b2 = 0.04181986 against a0+a1+a2 = 0.04182148
-/// -- and that the published table carries the very same discrepancy to the same
-/// digits. So the derivation reproduces the standard rather than an idealised
-/// version of it.
+/// The exponent BS.1770 applies to the shelf gain in the numerator's intermediate
+/// term; validated as the value that reproduces Table 1 to 9e-16. The resulting DC
+/// gain is 0.99996, not 1.0 (b0+b1+b2 = 0.04181986 vs a0+a1+a2 = 0.04182148), and
+/// the published table carries the same discrepancy -- the derivation reproduces
+/// the standard, not an idealised version of it.
 constexpr f64 kPreFilterVbExponent = 0.4996667741545416;
 
-/// BS.1770-4 Table 2, RLB weighting high-pass: f0 and Q. Q sits a hair under 0.5,
-/// which is the critically damped case (1/Q = 2 cos(theta) as theta -> 0).
+/// BS.1770-4 Table 2, RLB weighting high-pass. Q sits a hair under 0.5, the
+/// critically damped case (1/Q = 2 cos(theta) as theta -> 0).
 constexpr f64 kRlbHighPassF0Hz = 38.13547087602444;
 constexpr f64 kRlbHighPassQ = 0.5003270373238773;
 
 constexpr usize kTaps = kTruePeakTapsPerPhase;
 constexpr u32 kPhases = kOversamplingFactor;
 
-/// The rate `truePeakPassbandWorstDeviationDb()` measures at. The table itself is
-/// rate-independent -- it is a fractional-delay interpolator, and the rate only
-/// decides which input frequencies map to which -- so this is a convenience, not
-/// a parameter of the filter.
+/// Rate `truePeakPassbandWorstDeviationDb()` measures at. The table is
+/// rate-independent (a fractional-delay interpolator), so this is a convenience,
+/// not a filter parameter.
 constexpr f64 kTruePeakProbeRate = 48000.0;
 
-/// g_p[i] = sinc(i + p/4), Kaiser-windowed (beta = 8) about branch p's own centre,
+/// g_p[i] = sinc(i + p/4), Kaiser-windowed (beta = 8) about each branch centre,
 /// each branch normalised to sum to exactly 1. 33 taps per branch.
 ///
-/// Two design choices that were not obvious, both settled by measurement:
-///
-///  - Worst error of the 4x peak estimate against the *analytic* oracle -- a unit
-///    sinusoid's ideal reconstruction peaks at exactly 1.0, so any shortfall is
-///    pure filter error -- is -0.00166 dB across 0-20 kHz. Cost: 132 MAC per input
-///    sample per channel, so ~2.3 GMAC for a three-minute stereo 48 kHz track. A
-///    one-shot offline pass, which is what buys the right to be accurate rather
-///    than cheap.
-///
-///  - No cutoff tilt term. Tilt was swept across 17/21/25/29 taps and five Kaiser
-///    betas and is strictly worse here: at cutoff 0.90 the worst 0-20 kHz error is
-///    -2.889 dB against -0.00166 dB at 1.00. Tilt rolls the passband off early,
-///    and a rolled-off passband *is* an under-read peak.
-///
-/// Phase 0's off-centre taps are exact zeros, written as such: sinc(integer) is
-/// exactly 0 and the computed table held only 1e-17 of rounding noise there.
-/// Substituting 0 moved the measured estimate error by nothing at six decimal
-/// places, and it makes the Kronecker delta legible.
+/// Worst error of the 4x estimate against the *analytic* oracle (a unit sinusoid
+/// reconstructs to exactly 1.0) is -0.00166 dB across 0-20 kHz, at 132 MAC per
+/// input sample per channel -- affordable because this is a one-shot offline pass.
+/// No cutoff tilt: swept across taps and betas, tilt is strictly worse (worst error
+/// -2.889 dB at cutoff 0.90 against -0.00166 dB at 1.00), because a rolled-off
+/// passband *is* an under-read peak.
+/// Phase 0's off-centre taps are exact zeros: sinc(integer) is 0 and the computed
+/// table held 1e-17 of rounding noise, which moved nothing at six decimals.
 constexpr std::array<std::array<f64, kTaps>, kPhases> kTruePeakTable{{
     {// phase 0
      {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
@@ -142,9 +117,8 @@ constexpr std::array<std::array<f64, kTaps>, kPhases> kTruePeakTable{{
            rate <= LoudnessAnalyser::kMaxSampleRate;
 }
 
-/// `std::unexpected` spelled once, matching the identical helper in
-/// `AudioFileDecoder.cpp`: libc++'s `expected` has no implicit conversion from the
-/// error type, so every error return would otherwise repeat the wrapping.
+/// libc++'s `expected` has no implicit conversion from the error type, so every
+/// error return would otherwise repeat the wrapping. Mirrors AudioFileDecoder.cpp.
 [[nodiscard]] std::unexpected<LoudnessError> asUnexpected(LoudnessError error) noexcept {
     return std::unexpected<LoudnessError>(error);
 }
@@ -177,9 +151,7 @@ constexpr std::array<std::array<f64, kTaps>, kPhases> kTruePeakTable{{
 
 } // namespace
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Errors, targets
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Errors, targets ──
 
 std::string_view loudnessErrorName(LoudnessError error) noexcept {
     switch (error) {
@@ -229,9 +201,7 @@ f64 loudnessTargetLufs(LoudnessTarget target) noexcept {
     return 0.0;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// K-weighting
-// ─────────────────────────────────────────────────────────────────────────────
+// ── K-weighting ──
 
 std::expected<BiquadCoefficients, LoudnessError>
 preFilterCoefficients(f64 sampleRate) noexcept {
@@ -251,9 +221,8 @@ rlbHighPassCoefficients(f64 sampleRate) noexcept {
 
 f64 KWeightingFilter::directFormOne(f64 sample, const BiquadCoefficients& c, f64& x1, f64& x2,
                                     f64& y1, f64& y2) noexcept {
-    // BS.1770-4 Fig. 3, with a0 normalised to 1 and the a1/a2 signs folded in here
-    // rather than stored negated, so the stored coefficients are the published ones
-    // verbatim and a test can compare them against the table without a sign rule.
+    // BS.1770-4 Fig. 3; a1/a2 signs folded in so the stored coefficients are the
+    // published values verbatim.
     const f64 y = c.b0 * sample + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
     x2 = x1;
     x1 = sample;
@@ -279,13 +248,11 @@ f64 KWeightingFilter::process(f64 sample) noexcept {
     return directFormOne(shelved, rlb_, rlbX1_, rlbX2_, rlbY1_, rlbY2_);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Analysis
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Analysis ──
 
 struct LoudnessAnalyser::Impl {
-    // Configuration. `configure` is the only way in and it cannot report an error,
-    // so a bad rate or channel count is recorded here and surfaced by `result()`.
+    // configure() cannot report an error, so a bad rate or channel count is recorded
+    // here and surfaced by result().
     f64 sampleRate{0.0};
     u32 channels{0};
     bool poisoned{false};
@@ -293,9 +260,8 @@ struct LoudnessAnalyser::Impl {
     BiquadCoefficients rlbHighPass{};
     std::array<KWeightingFilter, LoudnessAnalyser::kMaxChannels> filters{};
 
-    // Block grid. `blockFrames` is defined as 4 * `stepFrames` rather than rounded
-    // independently from 0.400 s, so the four-quarter window below is exact even at
-    // a rate where the two roundings disagree. Both are exact at every common rate
+    // blockFrames is 4 * stepFrames rather than a second rounding of 0.400 s, so the
+    // four-quarter window is exact even where the two roundings would disagree
     // (48000 -> 19200/4800, 44100 -> 17640/4410, 96000 -> 38400/9600).
     u64 stepFrames{0};
     u64 blockFrames{0};
@@ -317,12 +283,11 @@ struct LoudnessAnalyser::Impl {
     u64 framesTotal{0};
 
     /// Feeds one sample of one channel to the 4x interpolator and folds the four
-    /// reconstructed sub-samples into the running true-peak estimate.
+    /// reconstructed sub-samples into the true-peak estimate.
     ///
-    /// y[4n + p] = sum_k g_p[k] * x[n - k], so the ring's newest entry is x[n] and
-    /// the oldest is x[n - kTaps + 1]. Unwritten slots hold 0.0f, which is exactly
-    /// the zero padding a real signal has before it starts -- so the filter's
-    /// start-up needs no special case.
+    /// y[4n + p] = sum_k g_p[k] * x[n - k]. Unwritten slots hold 0.0f, exactly the
+    /// zero padding a real signal has before it starts, so start-up needs no special
+    /// case.
     void advanceTruePeak(u32 channel, f64 sample) noexcept {
         auto& history = truePeakHistory[channel];
         const usize written = truePeakHead[channel];
@@ -345,12 +310,9 @@ struct LoudnessAnalyser::Impl {
         }
     }
 
-    /// Runs the interpolator's ring-down across trailing silence.
-    ///
-    /// A file is followed by silence in any real playback, so the reconstruction of
-    /// its final samples legitimately rings down into that silence and the peaks
-    /// found there are real. Skipping it would under-report, which for a
-    /// "will this clip" question is the wrong direction to be wrong in.
+    /// Runs the interpolator's ring-down across trailing silence: a file is followed
+    /// by silence in real playback, so peaks found there are real. Skipping it would
+    /// under-report, the wrong direction for "will this clip".
     f64 completeTruePeak() noexcept {
         for (usize frame = 0; frame + 1 < kTaps; ++frame) {
             for (u32 channel = 0; channel < channels; ++channel) {
@@ -372,10 +334,8 @@ struct LoudnessAnalyser::Impl {
         for (u64 offset = 0; offset < 4; ++offset) {
             total += quarterSum[(first + offset) % quarterSum.size()];
         }
-        // BS.1770 eq. (1): z = (1/N) * sum_i G_i * sum_n y_i(n)^2, with N the block
-        // length of ONE channel and G = 1.0. The per-channel weights were folded in
-        // by the caller as each frame arrived, so `total` is already the weighted
-        // sum and only the 1/N is left.
+        // BS.1770 eq. (1): N is the block length of ONE channel, G = 1.0, and the
+        // per-channel weights were folded in per frame -- only the 1/N is left.
         blockMeanSquares.push_back(total / static_cast<f64>(blockFrames));
     }
 
@@ -409,11 +369,9 @@ void LoudnessAnalyser::configure(f64 sampleRate, u32 channels) noexcept {
     impl.sampleRate = sampleRate;
     impl.channels = channels;
 
-    // Cleared before the range check, not inside it. Leaving the previous grid in
-    // place on a failed reconfigure would let `push` keep consuming samples against
-    // coefficients derived from a *different* rate -- silently measuring at one rate
-    // while claiming another, which is the kind of plausible wrong number this whole
-    // file exists to avoid producing.
+    // Cleared before the range check: leaving the old grid in place on a failed
+    // reconfigure would let push() consume samples against coefficients from a
+    // different rate -- silently measuring one rate while claiming another.
     impl.stepFrames = 0;
     impl.blockFrames = 0;
 
@@ -434,9 +392,8 @@ void LoudnessAnalyser::configure(f64 sampleRate, u32 channels) noexcept {
         }
     }
 
-    // configure() doubles as a restart: re-running it begins a fresh measurement, so a
-    // caller can measure two signals with one instance without a separate reset() that
-    // could be forgotten.
+    // configure() doubles as a restart, so one instance can measure two signals
+    // without a reset() that could be forgotten.
     impl.resetAccumulators();
 }
 
@@ -461,8 +418,7 @@ bool LoudnessAnalyser::push(std::span<const f32> interleaved, usize frames) {
         for (u32 channel = 0; channel < channels; ++channel) {
             const f32 raw = interleaved[frame * channels + channel];
             if (!std::isfinite(raw)) {
-                // One NaN poisons every block after it, and the result would be a
-                // confidently wrong loudness. Refused rather than averaged.
+                // One NaN poisons every later block; refused rather than averaged.
                 impl.poisoned = true;
                 return false;
             }
@@ -530,10 +486,8 @@ std::expected<LoudnessAnalysis, LoudnessError> LoudnessAnalyser::result() {
         }
     }
     if (absolutelyGated.empty()) {
-        // Every block fell below -70 LUFS. BS.1770 has no answer here: the gated set
-        // J_g is empty, so there is no integrated loudness to report. Digital silence
-        // is the common way to get here, which is why EmptySignal covers both this
-        // and "nothing was pushed".
+        // Every block below -70 LUFS leaves J_g empty, so BS.1770 has no answer.
+        // Digital silence is the usual way here, hence EmptySignal covers both cases.
         return asUnexpected(LoudnessError::EmptySignal);
     }
 
@@ -565,15 +519,11 @@ std::expected<LoudnessAnalysis, LoudnessError> LoudnessAnalyser::result() {
     // not the integrated figure.
     std::sort(absoluteLevels.begin(), absoluteLevels.end());
 
-    // EBU Tech 3341 momentary (M) and short-term (S) maxima, both UNGATED
-    // peak-holds over the same 400 ms / 100 ms block grid that I gates. M is the
-    // loudest single block; S is the loudest 3 s window (kShortTermSeconds /
-    // kStepSeconds = 30 consecutive block mean-squares). Digital silence has
-    // z == 0 and is skipped by the same `> 0` guard the ungated mean uses, and a
-    // window containing silence simply is not the loudest one -- which is why a
-    // maximum, unlike an average, is not dragged down by quiet passages. The
-    // success path guarantees at least one block above -70 LUFS, so both maxima
-    // are set to finite values by construction (no defensive fallback needed).
+    // EBU Tech 3341 M and S maxima, both UNGATED peak-holds on the same block grid:
+    // M is the loudest block, S the loudest 3 s window (30 blocks). Silence is skipped
+    // by the same `> 0` guard, and a maximum -- unlike an average -- is not dragged
+    // down by quiet passages. The success path guarantees one block above -70 LUFS,
+    // so both maxima are finite by construction.
     f64 maxMomentaryLufs = -std::numeric_limits<f64>::infinity();
     f64 maxShortTermLufs = -std::numeric_limits<f64>::infinity();
     const usize shortTermBlocks = static_cast<usize>(
@@ -584,9 +534,8 @@ std::expected<LoudnessAnalysis, LoudnessError> LoudnessAnalyser::result() {
         if (meanSquare > 0.0) {
             maxMomentaryLufs = std::max(maxMomentaryLufs, blockLoudness(meanSquare));
         }
-        // Sliding sum of the last `shortTermBlocks` mean-squares. Subtract the
-        // block leaving the window once it is full; before that the window ramps
-        // in from the start of the signal (j+1 blocks).
+        // Sliding sum over shortTermBlocks: subtract the block leaving once full;
+        // before that the window ramps in from the start of the signal.
         shortTermWindowSum += meanSquare;
         if (j >= shortTermBlocks) {
             shortTermWindowSum -= impl.blockMeanSquares[j - shortTermBlocks];
@@ -622,9 +571,7 @@ std::expected<LoudnessAnalysis, LoudnessError> LoudnessAnalyser::result() {
     return analysis;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Gain planning
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Gain planning ──
 
 std::expected<GainPlan, LoudnessError> planGain(const LoudnessAnalysis& analysis,
                                                 f64 targetLufs, f64 ceilingDbtp) {
@@ -643,9 +590,8 @@ std::expected<GainPlan, LoudnessError> planGain(const LoudnessAnalysis& analysis
     plan.requestedGainDb = targetLufs - analysis.integratedLufs;
     plan.alreadyOverCeiling = analysis.truePeakDbfs > ceilingDbtp;
 
-    // The ceiling is the real constraint, and the reason no limiter exists here: the
-    // largest gain that keeps the reconstructed peak on the ceiling is exactly
-    // ceiling - currentTruePeak. Anything above it clips, so it is not offered.
+    // The largest gain that keeps the reconstructed peak on the ceiling is exactly
+    // ceiling - currentTruePeak; anything above it clips, so it is not offered.
     const f64 gainAllowedByCeiling = ceilingDbtp - analysis.truePeakDbfs;
     plan.appliedGainDb = std::min(plan.requestedGainDb, gainAllowedByCeiling);
     plan.limitedByCeiling = plan.requestedGainDb > gainAllowedByCeiling;
@@ -674,15 +620,12 @@ std::expected<GainPlan, LoudnessError> planGain(const LoudnessAnalysis& analysis
     return planGain(analysis, targetLufs, ceilingDbtp);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Gain application
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Gain application ──
 
 std::expected<f32, LoudnessError> linearGainFromDb(f64 decibels) noexcept {
     if (!std::isfinite(decibels) || std::abs(decibels) > 200.0) {
-        // 200 dB rather than kMaxGainDb, because this is the general converter and
-        // its job is to refuse values f32 cannot represent. f32 overflows somewhere
-        // near 192 dB, and a silent multiply by infinity is not a gain.
+        // 200 dB, not kMaxGainDb: this is the general converter and refuses values f32
+        // cannot represent. f32 overflows somewhere near 192 dB.
         return asUnexpected(LoudnessError::GainOutOfRange);
     }
     // Exactly 1.0f for exactly 0.0: pow(10.0, 0.0) is 1.0 and the narrowing is
@@ -696,10 +639,8 @@ std::expected<void, LoudnessError> applyGain(std::span<f32> interleaved,
         return asUnexpected(LoudnessError::GainOutOfRange);
     }
     if (linearGain == 1.0f) {
-        // Deliberately short-circuited rather than relying on the IEEE guarantee.
-        // Multiplying by exactly 1.0f does preserve every bit, but "does not touch
-        // the buffer" is a property of this function that a reader can check, whereas
-        // the multiplication's behaviour is something they have to know.
+        // Short-circuited rather than relying on the IEEE guarantee: "does not touch
+        // the buffer" is checkable here, the multiplication's behaviour is not.
         return {};
     }
     for (f32& sample : interleaved) {
@@ -717,9 +658,7 @@ std::expected<void, LoudnessError> applyGainDb(std::span<f32> interleaved,
     return applyGain(interleaved, *gain);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// True-peak filter, exposed
-// ─────────────────────────────────────────────────────────────────────────────
+// ── True-peak filter, exposed ──
 
 std::span<const f64> truePeakPhase(u32 phase) noexcept {
     if (phase >= kPhases) {

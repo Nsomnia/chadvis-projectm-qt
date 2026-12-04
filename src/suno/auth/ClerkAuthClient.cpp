@@ -67,11 +67,9 @@ QString undecodableBearerReason() {
     return QStringLiteral("Clerk returned a bearer token that could not be decoded");
 }
 
-/// Bounded Clerk `errors[0].code` map (T0341). Clerk's code space is open and
-/// its sibling `long_message` is written for a human reading the raw response,
-/// so only codes whose meaning this client can state without quoting the body
-/// get a fixed sentence. Everything else keeps the HTTP-status sentence, which
-/// is why this table is the whole allowlist rather than a prefix match.
+/// Bounded Clerk `errors[0].code` map (T0341). Only codes this client can state
+/// without quoting the body get a fixed sentence — Clerk's code space is open and
+/// `long_message` is written for raw responses. Thus an allowlist, not a prefix.
 struct ClerkErrorCodeSentence {
     const char* code;
     const char* sentence;
@@ -122,11 +120,9 @@ QString clerkErrorCodeSentence(const QByteArray& body) {
     return {};
 }
 
-/// A server-supplied wait is a hint, not a promise: cap it so a wedged origin
-/// cannot turn a status line into a sentence about hours, and floor it at one
-/// second so a wait already in the past reads as "now", not "in 0 seconds".
-/// Seconds are shown, not acted on -- this client has no timer that retries a
-/// Clerk exchange.
+/// A server wait is a hint: capped so a wedged origin cannot claim hours, floored
+/// at one second so a past wait reads "now". Shown, not acted on — no timer
+/// retries a Clerk exchange.
 constexpr std::int64_t kMaxDisplayedRetryAfterSecs = 86'400;
 
 QString rateLimitedReason(int status, const std::optional<std::int64_t> retryAfterSecs) {
@@ -143,22 +139,19 @@ QString rateLimitedReason(int status, const std::optional<std::int64_t> retryAft
             .arg(unit);
 }
 
-/// T0340: the tokens route names no session in its body, so the only in-body
-/// statement of which session a minted bearer belongs to is its "sid" claim.
-/// A claimant that disagrees with the session the request named handed us
-/// somebody else's bearer. Secret-free on purpose: a session id is an account
-/// identifier and neither value may reach a log or a reason string.
+/// T0340: the tokens body names no session, so its "sid" claim is the only
+/// in-body statement of ownership; a disagreement means somebody else's bearer.
+/// Secret-free: a session id is an account identifier and neither value reaches a
+/// log or a reason string.
 QString mintedBearerSessionMismatchReason() {
     return QStringLiteral("Clerk minted a bearer token for a session other than the one "
                           "requested");
 }
 
-/// Why a bearer we decoded is still unusable, as secret-free prose. Same shape
-/// as noClerkCookieReason(): the caller must be able to tell which part of a
-/// credential was wrong, and no branch may quote any part of the credential.
-/// The 2026-08-25 capture shows Clerk issuing exp = iat + 3600, so every case
-/// here is a protocol mismatch rather than something to keep using until the
-/// server 401s -- which is exactly what the old `exp <= 0` fail-open did.
+/// Why a decoded bearer is still unusable, as secret-free prose (same shape as
+/// noClerkCookieReason()): the caller must know which part was wrong and no
+/// branch quotes the credential. Clerk issues exp = iat + 3600 (2026-08-25), so
+/// each case is a protocol mismatch, not "use it until a 401".
 QString unusableBearerReason(JwtUtils::ExpiryDefect defect) {
     switch (defect) {
         case JwtUtils::ExpiryDefect::Missing:
@@ -186,12 +179,10 @@ EnvelopeParseError malformedResponse() {
 /// A value past this is out of range, not a date to clamp or guess.
 constexpr qint64 kMaxEpochMs = 253402300799999LL;
 
-/// Epoch-milliseconds in JSON as either a number (the GET `/v1/client`
-/// capture) or a string (the `touch` capture: `expire_at`/`abandon_at` are
-/// "epoch-ms strings, not numbers"). Missing, non-numeric, non-integral
-/// strings, non-positive, or out-of-range values are `nullopt` -- a
-/// fabricated date must never justify an advisory and never reject an
-/// otherwise valid credential.
+/// Epoch-ms in JSON as a number (GET `/v1/client`) or a string (`touch` carries
+/// `expire_at`/`abandon_at` as "epoch-ms strings, not numbers"). Missing,
+/// non-numeric, non-integral, non-positive or out-of-range -> `nullopt`: a
+/// fabricated date never justifies an advisory and never rejects a credential.
 std::optional<QDateTime> epochMsToDateTime(const QJsonValue& value) {
     qint64 ms = 0;
     if (value.isDouble()) {
@@ -265,11 +256,9 @@ std::optional<TokenCandidate> tokenFromSessions(const QJsonArray& sessions,
     return std::nullopt;
 }
 
-/// Append every distinct session id either half of the envelope names. Entries
-/// without an id name no session and are not counted: the fallback below must
-/// be able to name the session it adopts. The split halves are deduplicated
-/// because the captured envelopes mirror the same client object twice, so one
-/// session legitimately appears in both.
+/// Every distinct session id either half of the envelope names. Entries without
+/// an id do not count — the fallback must be able to name the session it adopts.
+/// Deduplicated because the captured envelopes mirror the same client twice.
 void appendSessionIds(QStringList& ids, const QJsonArray& sessions) {
     for (const QJsonValue& entry : sessions) {
         const QString id = entry.toObject()["id"].toString();
@@ -288,13 +277,10 @@ std::expected<BearerToken, EnvelopeParseError> decodeUsableBearer(const QString&
         });
     }
     // One classification, two questions answered. The 300 s grace is
-    // isExpired()'s historical default: a token inside it is stale, not dead,
-    // and must not be the one we keep -- but it is still a *known* lifetime.
-    // The fail-open this replaces was isExpired()'s `if (exp <= 0) return
-    // false;`, which read a missing "exp" (expiryEpochSecs() reports 0 for it)
-    // as "never expires" and installed the token with no refresh timer armed.
-    // Anything that is not exactly ExpiryDefect::None is now refused, and the
-    // reason names which clause failed.
+    // isExpired()'s historical default: a token inside it is stale, not dead, so
+    // it must not be the one kept — but its lifetime is known. This replaces the
+    // `exp <= 0 -> never expires` fail-open, which installed an exp-less token
+    // with no refresh timer. Anything but ExpiryDefect::None is refused, named.
     const JwtUtils::ExpiryDefect defect =
             JwtUtils::expiryDefect(*claims, JwtUtils::kDefaultExpiryGraceSecs);
     if (defect != JwtUtils::ExpiryDefect::None) {
@@ -377,12 +363,10 @@ std::expected<ParsedEnvelope, EnvelopeParseError> parseClientEnvelope(const QByt
     return ParsedEnvelope{*bearer, candidate->sessionId, expiry};
 }
 
-/// Parse the tokens route's `{ "jwt": ... }` body. Unlike the envelope
-/// parser this has no session to select: the caller asked about one
-/// session, and the JWT's own `sid` claim is what SunoClient reads back
-/// out of it. Extra members are ignored, not rejected: the capture shows
-/// exactly one member today, and a future additive member must not turn a
-/// working mint into a shape error.
+/// Parse the tokens route's `{"jwt": ...}` body. No session to select — the
+/// caller named one and the JWT's `sid` is what SunoClient reads back. Extra
+/// members are ignored: a future additive member must not turn a working mint
+/// into a shape error.
 struct ParsedTokensBody {
     BearerToken bearer;
     /// The token's own "sid" claim, or empty when Clerk omitted it.
@@ -411,20 +395,13 @@ std::expected<ParsedTokensBody, EnvelopeParseError> parseTokensBody(const QByteA
                             claims ? JwtUtils::claimString(*claims, "sid") : QString()};
 }
 
-/// The three Clerk cookie families relevant to the captured sign-in flow,
-/// longest first. Clerk **instance-key-suffixes** the name it writes, so family
-/// membership is a prefix test and never equality: the 2026-08-25 capture puts
-/// `__client_Jnxw-muT` and `__client_uat_Jnxw-muT` on the wire, and
-/// `docs/suno_api/OAUTH_REDIRECT_ANALYSIS.md` names the families as "`__client`
-/// and its instance-key-suffixed variant" (likewise `__client_uat` and
-/// `__session`) while warning that the suffix is not a fixed, universal
-/// frontend key -- so nothing here may hard-code one. An empty suffix (the bare
-/// `__client`) is the same family and must match too.
-///
-/// The order is longest-first for unambiguous reasoning rather than for
-/// matching: `__client` is itself a prefix of `__client_uat`, so testing it
-/// first would file the non-secret session-presence cookie under the refresh
-/// family.
+/// The three Clerk cookie families of the captured sign-in flow, longest first.
+/// Clerk instance-key-suffixes cookie names, so family membership is a prefix
+/// test and never equality: the 2026-08-25 capture has `__client_Jnxw-muT` and
+/// `__client_uat_Jnxw-muT`, and OAUTH_REDIRECT_ANALYSIS.md warns the suffix is not
+/// a fixed frontend key, so none is hard-coded. The bare name is the same family.
+/// Longest-first purely for reasoning: `__client` prefixes `__client_uat`, so
+/// testing it first would file the non-secret presence cookie under refresh.
 constexpr std::array<QLatin1StringView, 3> kClerkCookieFamilies{
         QLatin1StringView("__client_uat"),
         QLatin1StringView("__client"),
@@ -565,13 +542,10 @@ StoredCredentialClassification classifyStoredCredential(const QString& value) {
                 QStringLiteral("stored credential shape: Clerk cookie header; accepted")};
     }
     if (!hasNameValuePair) {
-        // Syntactic JWT acceptance only -- this function classifies shape, and
-        // an exp-less token is still recognisably a JWT. Whether it may actually
-        // be used is decided where it is installed, via
-        // JwtUtils::hasUsableLifetime(): SunoClient::setToken for a paste and
-        // SunoClient::applyRestoreResult for a stored one. Do not fold the
-        // lifetime check in here; that would make "shape" mean "usable" and
-        // change StoredCredentialShape::BearerToken's documented meaning.
+        // Syntactic JWT acceptance only: an exp-less token is still recognisably a
+        // JWT. Usability is decided where it is installed, via
+        // JwtUtils::hasUsableLifetime() (setToken, applyRestoreResult). Do not fold
+        // that check in here — it would make "shape" mean "usable".
         if (JwtUtils::claims(normalized).has_value()) {
             return {StoredCredentialShape::BearerToken,
                     AuthFailureKind::None,
@@ -801,11 +775,9 @@ QString ClerkAuthClient::httpFailureReason(int status) {
     if (classifyHttpFailure(status) == AuthFailureKind::RejectedCredential) {
         return rejectedCredentialReason();
     }
-    // A rate limit or an origin outage is not a credential verdict, and saying
-    // "unexpected HTTP status" made a wait look like a bug. The classification
-    // stays ProtocolMismatch: a distinct transient kind would have to be added
-    // to every AuthFailureKind vocabulary map in the tree, which is a wider
-    // change than the sentence.
+    // A rate limit or origin outage is not a credential verdict, and "unexpected
+    // HTTP status" made a wait look like a bug. Stays ProtocolMismatch: a transient
+    // kind would have to be added to every AuthFailureKind map in the tree.
     if (status == 429 || status == 430) {
         return rateLimitedReason(status, std::nullopt);
     }
@@ -916,21 +888,18 @@ void ClerkAuthClient::handleTokensBody(const QByteArray& body, const CallContext
         return;
     }
 
-    // T0340: bind the minted bearer to the session that minted it. The tokens
-    // body names no session, so an "sid" claim that disagrees with the session
-    // this request named means the exchange handed back a bearer belonging to
-    // some other session -- refusing is the only correct answer, because using
-    // it would mean acting as a session the caller never asked about.
+    // T0340: bind the minted bearer to its session. The tokens body names none, so
+    // a "sid" claim disagreeing with the requested session means the exchange
+    // returned somebody else's bearer — using it would act as a session the caller
+    // never asked about.
     if (!tokens->sessionId.isEmpty() && tokens->sessionId != ctx.sessionId) {
         emitFailure(AuthFailureKind::ProtocolMismatch, mintedBearerSessionMismatchReason());
         return;
     }
 
-    // An absent "sid" stays tolerated (the route itself named the session), but
-    // it must not wipe a session an earlier envelope already named. Only when
-    // nothing has been observed yet does the request's own session id stand in
-    // for the claim -- it is what SunoClient's touch fallback needs if a later
-    // exchange has to name one.
+    // An absent "sid" is tolerated (the route named the session) but must not wipe
+    // a session an earlier envelope named. Only with nothing observed does the
+    // request's own id stand in — what SunoClient's touch fallback needs later.
     if (!tokens->sessionId.isEmpty()) {
         lastObservedSessionId_ = tokens->sessionId;
     } else if (lastObservedSessionId_.isEmpty()) {

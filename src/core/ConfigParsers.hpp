@@ -1,13 +1,6 @@
 /**
  * @file ConfigParsers.hpp
- * @brief TOML parsing and serialization logic.
- *
- * This file defines the ConfigParsers class which handles the conversion
- * between TOML data structures and the application's C++ configuration structs.
- *
- * @section Dependencies
- * - toml++
- * - ConfigData
+ * @brief Converts between TOML and the config structs (toml++, ConfigData).
  */
 
 #pragma once
@@ -27,17 +20,13 @@ public:
     static void parseSuno(const toml::table& tbl, SunoConfig& cfg);
     static void parseKaraoke(const toml::table& tbl, KaraokeConfig& cfg);
 
-    /// Range-clamps [visualizer] with the exact bounds parseVisualizer
-    /// enforces. Extracted from the parse path so the CLI override lane
-    /// (Application::init) can re-apply them after --visualizer-fps/-width/
-    /// -height write raw values into CONFIG, past the parser. Idempotent:
-    /// already-legal values pass through unchanged.
+    /// Range-clamps [visualizer] with parseVisualizer's exact bounds, so the CLI
+    /// override lane can re-apply them after --visualizer-fps/-width/-height write
+    /// raw values into CONFIG. Idempotent.
     static void clampVisualizer(VisualizerConfig& cfg);
 
-    /// Range-clamps [recording.video] with the exact bounds parseRecording
-    /// enforces (crf, even-aligned width/height, fps, gop_size, b_frames).
-    /// Same rationale as clampVisualizer: --recording-crf writes past the
-    /// parser. Idempotent.
+    /// Range-clamps [recording.video] with parseRecording's bounds (crf, even
+    /// width/height, fps, gop_size, b_frames). Same rationale. Idempotent.
     static void clampVideoEncoder(VideoEncoderConfig& cfg);
 
     /// T0209: range-clamps [audio] (buffer_size, sample_rate). Idempotent.
@@ -47,18 +36,16 @@ public:
     /// Idempotent.
     static void clampKaraoke(KaraokeConfig& cfg);
 
-    /// T0209: warns on unknown [recording] strings (container, video codec /
-    /// preset / pixel_format) against the sets the encoder actually accepts.
-    /// Warning only -- values are left intact.
+    /// T0209: warns on unknown [recording] strings (container, codec, preset,
+    /// pixel_format) against what the encoder accepts. Values are left intact.
     static void validateRecording(RecordingConfig& cfg);
 
     /// T0209: warns on empty [keyboard] shortcuts (they silently never fire).
     static void validateKeyboard(KeyboardConfig& cfg);
 
-    /// Rebuilds the whole document from the structs. Keys absent from the
-    /// section field tables are NOT preserved -- see the @section UnknownKeys
-    /// note in ConfigParsers.cpp. `suno.token` / `suno.cookie` are always
-    /// omitted, whatever they hold.
+    /// Rebuilds the document from the structs. Keys absent from the section field
+    /// tables are NOT preserved (ConfigParsers.cpp UnknownKeys), and
+    /// `suno.token`/`suno.cookie` are always omitted.
     static toml::table serialize(const AudioConfig& audio, const VisualizerConfig& visualizer,
                                  const RecordingConfig& recording, const UIConfig& ui,
                                  const KeyboardConfig& keyboard, const SunoConfig& suno,

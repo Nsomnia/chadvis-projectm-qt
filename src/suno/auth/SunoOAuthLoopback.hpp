@@ -1,26 +1,24 @@
 #pragma once
 // SunoOAuthLoopback.hpp — the official Suno OAuth 2.0 client (MCP lane).
 //
-// Suno's external OAuth server (studio-api-prod…/api/v2/external/oauth) is the
-// auth lane for the MCP surface at api.suno.com/mcp — its RFC 8414 metadata was
-// observed live on 2026-10-31 (docs/suno_api/MCP.md). This class implements the
-// RFC 8252 native-app shape against it: dynamic client registration for a
-// 127.0.0.1 redirect, PKCE S256, the system browser for sign-in and consent,
-// and a one-shot loopback listener that catches the authorization code and
-// exchanges it for a token set.
+// Suno's external OAuth server (.../api/v2/external/oauth) is the auth lane for
+// api.suno.com/mcp; its RFC 8414 metadata was observed live 2026-10-31
+// (docs/suno_api/MCP.md). This implements the RFC 8252 native-app shape: dynamic
+// client registration for a 127.0.0.1 redirect, PKCE S256, the system browser for
+// consent, and a one-shot loopback listener that catches the code and exchanges
+// it for a token set.
 //
-// This is NOT the Clerk cookie lane (ClerkAuthClient / T0199), and it does not
-// touch the capture-gated Google/Facebook native-callback question in
-// docs/suno_api/OAUTH_REDIRECT_ANALYSIS.md — there the social sign-in happens
-// inside Suno's own browser flow, and what reaches this process is a
-// Suno-issued code on a loopback the caller registered.
+// Not the Clerk cookie lane (ClerkAuthClient / T0199), and it does not touch the
+// capture-gated Google/Facebook callback question in OAUTH_REDIRECT_ANALYSIS.md:
+// there the sign-in happens in Suno's own browser flow and what reaches this
+// process is a Suno-issued code on the caller's registered loopback.
 //
-// Fail-closed rules this class keeps:
+// Fail-closed rules:
 //   * binds 127.0.0.1 only, one request per connection, `state` verified;
-//   * registration/token errors are reported as status + RFC 6749 error code,
-//     never the body, and never a token in a log line;
-//   * no redirect following on any request (ManualRedirectPolicy), so a
-//     hostile 3xx cannot move a code or a verifier to another origin.
+//   * errors are reported as status + RFC 6749 code, never the body, never a
+//     token in a log line;
+//   * no redirect following (ManualRedirectPolicy), so a hostile 3xx cannot move
+//     a code or a verifier to another origin.
 
 #include <QByteArray>
 #include <QHash>

@@ -1,22 +1,13 @@
-/**
- * @file AppColorPicker.qml
- * @brief Interactive HSV colour picker with alpha
- *
- * Features:
- * - Clickable swatch that opens a popup picker
- * - Saturation/value area, hue strip and alpha strip, all drag-driven
- * - Live `picked()` emission while dragging, so the caller can preview
- * - Alpha is first class, because alpha is the channel T0047 lost: the
- *   persisted form is `#RRGGBBAA` and Qt's own `toString()` would write
- *   `#AARRGGBB`. Emission is a `color`, never a string, so a caller persists
- *   through Theme.toRgbaHex() -- see AppearanceSettings.qml.
- *
- * This exists because of T0183: the appearance panel shipped a read-only swatch
- * and a hex label with no input handling at all, so clicking a colour did
- * nothing. There was no picker to be broken.
- *
- * @version 1.0.0
- */
+// Interactive HSV colour picker with alpha.
+//
+// Clickable swatch opens a popup with a saturation/value area, a hue strip and
+// an alpha strip, all drag- and keyboard-driven, emitting picked() live so the
+// caller can preview.
+//
+// Alpha is first class because alpha is the channel that was lost before: the
+// persisted form is #RRGGBBAA and Qt's own toString() writes #AARRGGBB.
+// Emission is a color, never a string, so callers persist through
+// Theme.toRgbaHex().
 
 import QtQuick
 import QtQuick.Controls
@@ -28,39 +19,33 @@ Item {
     /// The colour this picker currently shows.
     property color value: "#00bcd4"
 
-    /// Screen-reader name for the swatch that opens the picker ("Accent
-    /// colour", "Background colour"). The swatch is icon-only by nature -- it
-    /// shows a colour, not a word -- so a caller with a visible label must set
-    /// this, exactly as AppSlider requires.
+    /// Screen-reader name for the swatch. The swatch is icon-only by nature, so
+    /// a caller with a visible label must set this, as AppSlider requires.
     property string accessibleName: ""
 
-    /// Emitted continuously while the user interacts, in `color` form.
+    /// Emitted continuously while the user interacts, in color form.
     signal picked(color c)
 
     readonly property bool hovered: swatchMouse.containsMouse
 
-    /// Working copy. Reopened popups start from `value`, which is only
-    /// overwritten on intent, so Cancel really cancels.
+    /// Working copy. Reopened popups start from `value`, which only moves on
+    /// intent, so Cancel really cancels.
     property color working: value
     onValueChanged: working = value
 
-    /// The value as it stood when this popup was opened. Live preview means
-    /// `value` is overwritten the moment the user drags, so restoring `value`
-    /// on Cancel is not enough -- `value` no longer holds the original. This is
-    /// the original, and Cancel re-emits it.
+    /// The value when the popup opened. Live preview overwrites `value` as soon
+    /// as the user drags, so Cancel restores and re-emits this instead.
     property color committed: value
 
     implicitWidth: Theme.inputHeight
     implicitHeight: Theme.inputHeight
 
-    // HSV decomposition of the working colour, components normalised to 0..1.
+    // HSV decomposition, components normalised to 0..1.
     //
-    // Written out rather than delegated because `Qt.hsva()` has no single-colour
-    // overload — only Qt.hsva(h, s, v, a). Qt can go colour → hsva and hsva →
-    // colour, but not colour → hsva, so the middle step has to happen in JS.
-    // (This was "Unable to determine callable overload", which QML reports as a
-    // *warning* while the property silently evaluates to undefined — and then
-    // every colour the picker offers is black.)
+    // Written out because Qt.hsva() has no single-colour overload — only
+    // hsva(h, s, v, a) — so the colour -> hsva step must happen in JS. Calling
+    // it with one argument is a QML *warning* while the property silently
+    // evaluates to undefined, and every colour the picker offers is then black.
     function hsvOf(c) {
         const r = c.r, g = c.g, b = c.b
         const max = Math.max(r, g, b)
@@ -91,9 +76,8 @@ Item {
         root.picked(root.working)
     }
 
-    // Keyboard adjustment for the three strips below. Each mirrors its drag
-    // handler exactly -- same clamping, same `picked()` emission -- so a key and
-    // a drag are one interaction model, the way AppSlider's keyboard path is.
+    // Keyboard adjustment for the strips: each mirrors its drag handler exactly
+    // (same clamping, same picked() emission), so key and drag are one model.
     function nudgeHue(delta) {
         root.working = Qt.hsva(Math.max(0, Math.min(1, root.workingHue + delta)),
                                root.workingSat, root.workingVal, root.workingAlpha)
@@ -114,9 +98,7 @@ Item {
         root.emitWorking()
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // SWATCH
-    // ═══════════════════════════════════════════════════════════
+    // ── Swatch ──
 
     Rectangle {
         id: swatch
@@ -169,11 +151,10 @@ Item {
             }
         }
 
-        // The swatch is the only way into the picker, and it was mouse-only:
-        // a coloured Rectangle with a MouseArea and nothing a reader or the
-        // keyboard could reach.
+        // The swatch is the only way into the picker, so it must be keyboard and
+        // screen-reader reachable, not just clickable.
         activeFocusOnTab: true
-        /// True for keyboard focus; Item has no focusReason, so click clears it.
+        /// True for keyboard focus; Item has no focusReason, so a click clears it.
         property bool keyboardFocused: true
         onActiveFocusChanged: if (!activeFocus) keyboardFocused = true
         Accessible.role: Accessible.Button
@@ -186,9 +167,7 @@ Item {
         Keys.onSpacePressed: picker.open()
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // POPUP
-    // ═══════════════════════════════════════════════════════════
+    // ── Popup ──
 
     Popup {
         id: picker
@@ -199,11 +178,10 @@ Item {
         padding: Theme.spacingMedium
         width: svArea.width + padding * 2
 
-        // Reset both working and committed each time the popup opens. On the
-        // root Item this is not merely misplaced: `opened` is Popup's signal,
-        // so an `onOpened` on the Item is QML assigning to a non-existent
-        // property, which fails the *whole file* -- and with it the settings
-        // window and the main window. Only the launching app finds that.
+        // Reset working and committed on every open. This handler must live on
+        // the Popup: `opened` is Popup's signal, so an onOpened on the root Item
+        // assigns to a non-existent property and fails the WHOLE file — taking
+        // the settings window and the main window with it.
         onOpened: {
             root.working = root.value
             root.committed = root.value
@@ -225,10 +203,10 @@ Item {
         contentItem: Column {
             spacing: Theme.spacingMedium
 
-            // ── Saturation / value area ───────────────────────────
+            // ── Saturation / value area ──
             // Left to right is the hue at full saturation and value; the
-            // top-to-bottom black gradient multiplies value over it. Two
-            // stacked gradients, so no Canvas and no per-pixel work.
+            // top-to-bottom black gradient multiplies value over it. Two stacked
+            // gradients, so no Canvas and no per-pixel work.
             Rectangle {
                 id: svArea
 
@@ -255,8 +233,8 @@ Item {
                     }
                 }
 
-                // Selection ring. The ring colour flips with value so it stays
-                // visible against both ends of the gradient.
+                // Selection ring; the colour flips with value so it stays visible
+                // against both ends of the gradient.
                 Rectangle {
                     readonly property real d: 14
                     x: svArea.width * root.workingSat - width / 2
@@ -270,7 +248,7 @@ Item {
                 }
 
                 // Focus ring for keyboard focus only; inset, because svArea is
-                // clipped, so an outer ring would be cut off.
+                // clipped and an outer ring would be cut off.
                 Rectangle {
                     anchors.fill: parent
                     radius: Theme.radiusSmall
@@ -315,7 +293,7 @@ Item {
                 }
             }
 
-            // ── Hue strip ─────────────────────────────────────────
+            // ── Hue strip ──
             Rectangle {
                 id: hueStrip
 
@@ -347,8 +325,7 @@ Item {
                     border.width: 3
                 }
 
-                // Focus ring for keyboard focus only; inset, because the strip
-                // is clipped, so an outer ring would be cut off.
+                // Focus ring; inset, because the strip is clipped.
                 Rectangle {
                     anchors.fill: parent
                     radius: Theme.radiusSmall
@@ -392,11 +369,11 @@ Item {
                 }
             }
 
-            // ── Alpha strip ───────────────────────────────────────
-            // Left opaque, right transparent, over a checkerboard, so an alpha
-            // of 0 reads as see-through rather than as a white band. The
-            // checkerboard is drawn: the repo ships no image assets and adding
-            // one for eight squares is not a trade worth making.
+            // ── Alpha strip ──
+            // Left opaque, right transparent, over a drawn checkerboard, so an
+            // alpha of 0 reads as see-through rather than a white band. The
+            // checkerboard is drawn because the repo ships no image assets and
+            // adding one for eight squares is not a trade worth making.
             Rectangle {
                 id: alphaStrip
 
@@ -454,8 +431,7 @@ Item {
                     border.width: 3
                 }
 
-                // Focus ring for keyboard focus only; inset, because the strip
-                // is clipped, so an outer ring would be cut off.
+                // Focus ring; inset, because the strip is clipped.
                 Rectangle {
                     anchors.fill: parent
                     radius: Theme.radiusSmall
@@ -511,12 +487,9 @@ Item {
                 anchors.right: parent.right
                 spacing: Theme.spacingSmall
 
-                // Live preview: every drag re-emits, so the caller shows the change
-                // immediately. That is why Cancel cannot simply restore `value`
-                // -- `value` already moved -- and re-emits `committed` instead.
-                // T0189 owns the preview/commit question proper (live preview,
-                // reset-to-default, and a contrast readout); this is the
-                // minimum needed for a Cancel button to mean what it says.
+                // Live preview re-emits on every drag, so Cancel cannot just
+                // restore `value` — it already moved — and re-emits `committed`
+                // instead.
                 AppButton {
                     text: "Cancel"
                     flat: true

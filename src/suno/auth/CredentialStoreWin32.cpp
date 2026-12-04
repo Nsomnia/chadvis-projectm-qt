@@ -1,18 +1,13 @@
 // CredentialStoreWin32.cpp - Win32 Credential Manager backend.
 //
-// Sibling of the macOS KeychainBackend in CredentialStore.cpp. Same interface,
-// same upsert shape, same "a missing key is not an error on remove" rule; the
-// differences are all forced by the platform API and are called out below.
+// Sibling of the macOS backend: same interface, same upsert shape, same "a
+// missing key is not an error on remove" rule; differences are forced by the
+// platform API. Compiled only with CHADVIS_HAS_WIN32_CREDENTIALS and inert
+// otherwise, so the TU can be listed unconditionally.
 //
-// Compiled only when CHADVIS_HAS_WIN32_CREDENTIALS is defined, which the
-// build owner sets for WIN32. The whole file is inert otherwise, so this
-// translation unit can be listed unconditionally in cmake/Sources.cmake
-// without a Windows toolchain seeing it - or a Linux one.
-//
-// NOT COMPILED OR EXECUTED on the machine that wrote it (macOS, no mingw-w64
-// cross-compiler available). See the report: the arithmetic and the API shapes
-// are asserted by the pure policy in CredentialStorePolicy.cpp; the syscall
-// path is reviewed, not measured.
+// NOT COMPILED OR EXECUTED where it was written (macOS, no cross-compiler): the
+// pure policy in CredentialStore.cpp asserts the arithmetic and API shapes; the
+// syscall path is reviewed, not measured.
 
 #include "CredentialStore.hpp"
 
@@ -45,22 +40,12 @@ static_assert(CRED_MAX_CREDENTIAL_BLOB_SIZE == kMaxSecretBlobBytes,
               "the enforced blob ceiling must match the SDK's CRED_MAX_CREDENTIAL_BLOB_SIZE");
 static_assert(CRED_MAX_USERNAME_LENGTH == 513, "unexpected CRED_MAX_USERNAME_LENGTH");
 
-/// Win32 wide strings are UTF-16 (wchar_t is 16-bit on Windows). Qt's QString
-/// is UTF-16 too, but `toStdWString()` is the wrong tool for two measured
-/// reasons, so the conversion goes through utf16() explicitly:
-///
-///  1. std::wstring's element size is sizeof(wchar_t), which is 16-bit on
-///     Windows but **4 bytes on macOS and Linux** (measured on the authoring
-///     host). A cross-platform helper that assumes 16-bit wchar_t compiles on
-///     the wrong platform and produces a buffer CredWriteW rejects.
-///  2. MultiByteToWideChar with the default ANSI code page silently mangles any
-///     byte >= 0x80 against the *user's* locale. CP_UTF8 avoids it, but then
-///     the round trip needs two calls (size query, then convert) and an invalid
-///     sequence is a silent substitution rather than an error.
-///
-/// QString::utf16() sidesteps all of it: no code page, no wchar_t width
-/// assumption, and the result is already the exact UTF-16 that CredWriteW wants,
-/// NUL-terminated by Qt.
+/// QString::utf16() rather than toStdWString(): std::wstring's element is
+/// sizeof(wchar_t), 16-bit on Windows but 4 bytes on macOS/Linux, so a portable
+/// helper assuming 16-bit compiles on the wrong platform and produces a buffer
+/// CredWriteW rejects. MultiByteToWideChar's default ANSI code page also mangles
+/// bytes >= 0x80 against the user's locale. utf16() needs no code page and is
+/// already the NUL-terminated UTF-16 CredWriteW wants.
 std::wstring toWide(const QString& s) {
     // utf16() returns const ushort*; wchar_t is 16-bit on Windows, so this cast
     // is layout-correct there. Note it is NOT correct on a host where wchar_t is
@@ -88,23 +73,14 @@ CREDENTIALW makeCredential() {
     cred.Type = CRED_TYPE_GENERIC;
     // CRED_PERSIST_LOCAL_MACHINE, deliberately.
     //
-    //  CRED_PERSIST_SESSION (1)     dies at logoff. A music player that
-    //                                forgets the credential on every reboot is
-    //                                not "remembered", it is broken.
-    //  CRED_PERSIST_ENTERPRISE (3) roams the secret to every machine the domain
-    //                                profile reaches, and it silently *degrades*
-    //                                to per-machine when the user is not domain
-    //                                joined - so a consumer desktop gets
-    //                                domain semantics by accident, and a domain
-    //                                desktop gets a one-year refresh token
-    //                                copied onto machines the user may not
-    //                                control. That is the wrong default for
-    //                                this secret.
-    //  CRED_PERSIST_LOCAL_MACHINE (2) survives reboot, stays on this machine,
-    //                                and stays under this user's profile. It is
-    //                                encrypted with DPAPI against the user's
-    //                                own key, so another local user cannot read
-    //                                it either. That is the correct trade.
+    //  SESSION (1)     dies at logoff: a credential not remembered across a
+    //                  reboot is broken, not remembered.
+    //  ENTERPRISE (3)  roams the secret, and silently degrades to per-machine
+    //                  off-domain — either way it can copy a one-year refresh
+    //                  token onto machines the user does not control.
+    //  LOCAL_MACHINE (2) survives reboot, stays under this user's profile, and is
+    //                  DPAPI-encrypted against the user's own key, so another
+    //                  local user cannot read it.
     cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
     return cred;
 }

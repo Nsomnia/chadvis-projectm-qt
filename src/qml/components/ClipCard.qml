@@ -6,7 +6,7 @@ import ChadVis
 Rectangle {
     id: root
 
-    // QVariantMap for this clip (modelData from the bridge's QVariantList)
+    // This clip's QVariantMap (modelData from the bridge's QVariantList)
     property var clipData: null
     signal opened(var clip)
 
@@ -18,24 +18,21 @@ Rectangle {
     /// Keyboard gate: nothing takes item focus by mouse, so activeFocus means Tab.
     property bool keyboardFocused: true
 
-    // ── Save / selection state ────────────────────────
-    // Supplied by the view rather than kept here. A GridView recycles its
-    // delegates, so a card that remembered "already on disk" in its own
-    // properties would forget it the moment the tile scrolled off and back.
-    // The owning view holds the facts; the card renders them.
+    // ── Save / selection state ──
+    // Supplied by the view, not kept here: a GridView recycles delegates, so a
+    // card remembering "already on disk" would forget it when the tile scrolled
+    // off and back. The view holds the facts, the card renders them.
     //
-    // saveState is "idle" | "saving" | "saved" | "refused". It is never an
-    // empty string: "idle" is a real state, and the refusal text lives in
-    // saveErrorText so the button can offer a retry without inventing a
-    // reason of its own.
+    // saveState is idle | saving | saved | refused, never empty: idle is a real
+    // state, and the refusal text lives in saveErrorText so the button can offer
+    // a retry without inventing a reason.
     property string saveState: "idle"
     property string savedPath: ""
     property string saveErrorText: ""
 
-    // Mutation result for THIS clip, from the overflow menu's
-    // single-shot verbs. Reset whenever the delegate is recycled
-    // onto another clip: a note that survives recycling would
-    // narrate the wrong clip's outcome.
+    // Mutation result for THIS clip from the overflow menu's single-shot verbs.
+    // Reset when the delegate is recycled onto another clip; a surviving note
+    // would narrate the wrong clip's outcome.
     property string mutationNote: ""
     property bool mutationNoteIsError: false
 
@@ -70,8 +67,8 @@ Rectangle {
 
     signal saveRequested(string clipId)
     signal selectionToggled(var clip)
-    /// Global (window) coordinates, so the view can popup a Menu without
-    /// needing a handle on this delegate.
+    /// Global (window) coordinates, so the view can popup a Menu without a
+    /// handle on this delegate.
     signal contextRequested(var clip, point globalPos)
 
     function fileName(path) {
@@ -122,7 +119,7 @@ Rectangle {
     Behavior on scale { NumberAnimation { duration: Theme.durationFast; easing.type: Easing.OutCubic } }
     Behavior on border.width { NumberAnimation { duration: Theme.durationInstant } }
 
-    // ── Cover art ────────────────────────────────
+    // ── Cover art ──
     Rectangle {
         id: artClipper
         anchors.top: parent.top
@@ -173,7 +170,7 @@ Rectangle {
         }
     }
 
-    // ── Status ribbon (queued / generating) ─────
+    // ── Status ribbon (queued / generating) ──
     Rectangle {
         visible: !root.isReady && !!root.clipData
         anchors.top: parent.top
@@ -199,7 +196,7 @@ Rectangle {
         }
     }
 
-    // ── Hover affordance ────────────────────────
+    // ── Hover affordance ──
     Rectangle {
         visible: root.canPlay
         anchors.centerIn: artClipper
@@ -222,7 +219,7 @@ Rectangle {
         }
     }
 
-    // ── Meta block ──────────────────────────────
+    // ── Meta block ──
     ColumnLayout {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
@@ -278,14 +275,10 @@ Rectangle {
             }
         }
 
-        // Save / selection result, and only when there is something to say.
-        // A refused save is the case that matters: the refusal already arrives
-        // as a sentence written by SunoDownloader (noUsableMediaMessage), so it
-        // is shown as-is rather than replaced with a generic failure.
-        //
-        // Sized to one line and elided because a refusal sentence is long and
-        // the card's height is fixed by the grid cell. The full sentence is on
-        // the button's tooltip and in the Library footer.
+        // Save result, only when there is something to say. A refusal already
+        // arrives as a sentence from SunoDownloader, so it is shown as-is rather
+        // than replaced with a generic failure. One elided line because the cell
+        // fixes the height; the full sentence is in the tooltip and the footer.
         Text {
             Layout.fillWidth: true
             visible: root.saveState !== "idle"
@@ -305,9 +298,8 @@ Rectangle {
             wrapMode: Text.NoWrap
         }
 
-        // Mutation result for this clip (see ClipActionMenu):
-        // one elided line, like the save text above it; the full
-        // sentence lives in the sheet's Actions section.
+        // Mutation result (see ClipActionMenu): one elided line like the save
+        // text; the full sentence lives in the sheet's Actions section.
         Text {
             Layout.fillWidth: true
             visible: root.mutationNote.length > 0
@@ -344,11 +336,10 @@ Rectangle {
         }
     }
 
-    // The whole tile is clickable, and before this it was clickable only by
-    // mouse: no role, no name, no focus. Enter and Space do what a click on the
-    // tile body does -- toggle in selection mode, otherwise open the details.
-    // Playing stays on the hover play disc and on the sheet's Play button, so a
-    // reader is never left guessing which of the two Enter chose.
+    // The tile was clickable only by mouse: no role, no name, no focus. Enter
+    // and Space do what a click on the tile body does — toggle in selection mode,
+    // otherwise open the details. Playing stays on the hover disc and the sheet's
+    // Play button, so a reader is never left guessing which Enter chose.
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
     Accessible.name: {
@@ -382,11 +373,10 @@ Rectangle {
         visible: root.activeFocus && root.keyboardFocused
     }
 
-    // ── Selection marker ─────────────────────────
-    // Occupies the save button's corner (top-right) and only exists while
-    // selecting, so the two never overlap and a card in selection mode has one
-    // obvious thing its corner does. Declared after the card-wide MouseArea, so
-    // it takes the click rather than needing a hit-test rectangle.
+    // ── Selection marker ──
+    // Takes the save button's corner, and only exists while selecting, so the
+    // two never overlap. Declared after the card-wide MouseArea so it takes the
+    // click without a hit-test rectangle.
     Rectangle {
         visible: root.selectionMode
         anchors.top: parent.top
@@ -418,10 +408,9 @@ Rectangle {
         Accessible.name: root.clipData ? (root.clipData.title || "Untitled") : "Clip"
     }
 
-    // ── Save button ──────────────────────────────
-    // Top-right of the cover. AppButton rather than a bespoke rectangle: the
-    // press animation, focus ring and Accessible wiring are already there, and
-    // a hand-rolled one would be a fourth copy of that behaviour.
+    // ── Save button ──
+    // AppButton rather than a bespoke rectangle: press animation, focus ring and
+    // Accessible wiring already exist there.
     AppButton {
         anchors.top: parent.top
         anchors.right: parent.right
@@ -429,12 +418,11 @@ Rectangle {
         implicitWidth: 28
         implicitHeight: 28
         buttonRadius: Theme.radiusSmall
-        // Not flat: over cover art the button needs its own surface to read as
-        // a control, which is exactly what AppButton's non-flat treatment is.
+        // Not flat: over cover art the button needs its own surface to read as a
+        // control.
         flat: false
-        // Hidden while selecting: in that mode a click means "add to the
-        // selection", and a corner button that quietly does something else is
-        // the ambiguity this mode exists to remove.
+        // Hidden while selecting: there a click means add to selection, and a
+        // corner button doing something else is the ambiguity this mode removes.
         visible: root.canSave && !root.selectionMode
         text: {
             if (root.saveState === "saving") return "…"
@@ -442,12 +430,13 @@ Rectangle {
             if (root.saveState === "refused") return "↻"
             return "↓"
         }
-        // Deliberately NOT `highlighted` on refusal, unlike the detail sheet's
-        // retry button: AppButton's highlight runs a looping PropertyAnimation,
-        // and a batch save can mark a dozen cards refused at once. The glyph
-        // and the caption's red already say it failed.
+        // Deliberately NOT highlighted on refusal, unlike the sheet's retry
+        // button: AppButton's highlight runs a looping PropertyAnimation and a
+        // batch save can refuse a dozen cards at once. The glyph and the red
+        // caption already say it failed.
         //
-        // AppButton derives Accessible.name from `text`, which here is a glyph.
+        // Also overrides the default, which derives Accessible.name from `text`
+        // — a glyph here.
         Accessible.name: {
             const title = root.clipData ? (root.clipData.title || "this clip") : "this clip"
             if (root.saveState === "saving")
@@ -471,12 +460,10 @@ Rectangle {
         onClicked: root.saveRequested(root.clipData ? root.clipData.id : "")
     }
 
-    // ── Overflow actions ─────────────────────────
-    // Bottom-right of the cover: the one corner free of the play
-    // disc (centre), save (top-right) and selection marker
-    // (top-right, selection only). Opens ClipActionMenu, whose
-    // "Details & actions…" entry lands in the same sheet the
-    // card's tile opens.
+    // ── Overflow actions ──
+    // Bottom-right of the cover: the one corner free of the play disc (centre),
+    // save (top-right) and selection marker. Opens ClipActionMenu, whose Details
+    // entry lands in the same sheet the tile opens.
     AppButton {
         id: overflowButton
         anchors.bottom: artClipper.bottom
@@ -505,4 +492,3 @@ Rectangle {
         onOpenSheet: function(clip) { root.opened(clip) }
     }
 }
-

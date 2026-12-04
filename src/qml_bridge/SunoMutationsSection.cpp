@@ -20,12 +20,9 @@ using vc::suno::MutationOutcome;
 using vc::suno::MutationVerb;
 using vc::suno::PlaylistUpdateType;
 
-/// True for the seven clip-scoped verbs. The remaining nine act on a playlist.
-///
-/// This is the routing table that keeps `clipMutationSettled` and
-/// `playlistMutationSettled` honest: a playlist id must never arrive on a
-/// signal a card delegate is listening to, or a clip card would update from a
-/// playlist write.
+/// True for the seven clip-scoped verbs; the rest act on a playlist.
+/// This routing is what keeps the two settled signals honest: a playlist id must
+/// never arrive on the signal a clip card listens to.
 [[nodiscard]] bool isClipScoped(const MutationVerb verb) noexcept {
     switch (verb) {
         case MutationVerb::SetVisibility:
@@ -50,10 +47,9 @@ using vc::suno::PlaylistUpdateType;
     return false;
 }
 
-/// `update_type` arrives from QML as a string. The four members ARE captured, so
-/// this map is evidence-backed — and an unrecognised string returns nullopt
-/// rather than defaulting to one of them, because a silent `add` where the user
-/// asked for something else is the worst available outcome.
+/// `update_type` arrives as a string; the four members are captured, so the map is
+/// evidence-backed. An unrecognised string returns nullopt rather than defaulting,
+/// because a silent `add` is the worst available outcome.
 [[nodiscard]] std::optional<PlaylistUpdateType> playlistUpdateTypeFrom(const QString& text) {
     if (text == QLatin1String("add")) {
         return PlaylistUpdateType::Add;
@@ -104,12 +100,9 @@ void SunoMutationsSection::attemptEnable() {
 }
 
 void SunoMutationsSection::onGatesChanged() {
-    // The gates arrive AFTER the services are constructed: `wireControllerSignals`
-    // builds the mutation section first and enables the resolver's gates later in
-    // the same function. So the enable attempted at construction is expected to be
-    // refused on a cold start, and this is the retry that actually lands. Logged
-    // once per attempt, not once per signal, because a refusal here is the honest
-    // state and the reason is already in the sentence.
+    // Gates are enabled after the services are built, so the attempt at
+    // construction is refused on a cold start and this retry is what lands. A
+    // refusal here is the honest state; log once per attempt, with the reason.
     attemptEnable();
     emit availabilityChanged();
 }
@@ -137,9 +130,8 @@ vc::suno::SunoLibraryMutations* SunoMutationsSection::ensureService() {
 
 void SunoMutationsSection::ensureServiceForController() {
     if (service_) {
-        // Re-point rather than construct: the resolver lives inside
-        // SunoAccountManager, which is replaced on every sign-in, so a pointer
-        // captured at construction would dangle.
+        // Re-point, do not construct: the resolver lives in SunoAccountManager,
+        // which is replaced on every sign-in, so a construction-time pointer dangles.
         if (controller_ && controller_->accountManager()) {
             service_->setGateResolver(&controller_->accountManager()->gates());
         }
@@ -150,22 +142,17 @@ void SunoMutationsSection::ensureServiceForController() {
         return;
     }
     service_ = new vc::suno::SunoLibraryMutations(client_, this);
-    // Borrowed, not owned, and it must follow the account: the resolver lives in
-    // SunoAccountManager, which is replaced on sign-in. A null one (no account
-    // manager yet) fails closed inside the service.
+    // Borrowed and following the account (the resolver moves on sign-in). A null
+    // one — no account manager yet — fails closed inside the service.
     if (controller_ && controller_->accountManager()) {
         service_->setGateResolver(&controller_->accountManager()->gates());
     }
-    // Enabled here, once, and only here: T0011 held this switch off because the
-    // wire format was unproven. The 2026-10-26 captures (§5.13) and the owner's
-    // 2026-10-30 grant settled that, so the verbs are reachable and the gate
-    // resolver decides the rest. A refusal is logged with its reason rather than
-    // swallowed -- `isAvailable()` still answers false if a gate says no.
-    //
-    // The same entry point as the signal, deliberately: the service is also
-    // re-created here after a sign-out dropped it, which is a moment the gate
-    // resolver has already been enabled and whose `gatesChanged` has already
-    // passed. Without this the surface is off until the next account refresh.
+    // Enabled once, here only: T0011 held it off until the wire format was proven
+    // (§5.13 captures, owner grant 2026-10-30). The resolver still decides, and a
+    // refusal is logged rather than swallowed.
+    // Same entry point as the signal on purpose: this also runs when the service is
+    // re-created after a sign-out, when `gatesChanged` has already passed — without
+    // it the surface stays off until the next refresh.
     attemptEnable();
     connect(service_, &vc::suno::SunoLibraryMutations::availabilityChanged, this,
             &SunoMutationsSection::availabilityChanged);
@@ -200,9 +187,8 @@ void SunoMutationsSection::settle(const int verb, const QString& subjectId, cons
     }
 
     if (outcomeEnum == MutationOutcome::Accepted) {
-        // The one thing an `accepted` can honestly tell the UI: the library must
-        // be re-read. Nothing was parsed out of the response and nothing was
-        // written locally, so the displayed state is stale until a fetch.
+        // All an `accepted` can honestly say: re-read the library. Nothing was
+        // parsed from the response or written locally, so the view is stale.
         emit libraryRefreshRecommended();
     } else if (!reason.isEmpty()) {
         emit failure(reason);
@@ -210,13 +196,10 @@ void SunoMutationsSection::settle(const int verb, const QString& subjectId, cons
     emit busyChanged();
 }
 
-// ── The verbs ────────────────────────────────────────────────────────────────
+// ── The verbs ──
 // Each is `if (auto* m = ensureService()) m->…`, so a signed-out app gets the
-// service's own one-sentence refusal on the settled signal rather than a
-// silent no-op. Returning the `[[nodiscard]] bool` is deliberate and ignored
-// here: the result already arrived as a signal, so the bool carries no
-// information the caller lacks — and discarding it here is safe precisely
-// because the settlement path is unconditional.
+// service's one-sentence refusal on the settled signal, not a silent no-op. The
+// [[nodiscard]] bool is ignored because the settlement arrives as a signal anyway.
 
 void SunoMutationsSection::setClipVisibility(const QString& clipId, const bool isPublic) {
     if (auto* m = ensureService()) {
@@ -257,20 +240,16 @@ void SunoMutationsSection::setPlaylistMetadata(const QString& playlistId, const 
 
 void SunoMutationsSection::updatePlaylistClips(const QString& playlistId, const QString& updateType,
                                                 const QVariantMap& metadata) {
-    // The member list already lives here: `playlistUpdateTypeFrom` is the
-    // string-side mirror of the captured enum in SunoLibraryMutations.hpp, so
-    // refusing here creates no second owner to drift. And the refusal can
-    // ONLY happen here: the service takes the enum, so a string that fails to
-    // map could be sent only by first being mapped onto some member — which is
-    // the guess. The previous fallthrough sent `Add` with empty metadata, a
-    // real mutation for a request the caller never made.
+    // The refusal can only happen here: the service takes the enum, so an unmapped
+    // string could only be sent by guessing a member — the old fallthrough sent
+    // `Add` with empty metadata, a real mutation nobody asked for.
+    // `playlistUpdateTypeFrom` mirrors the captured enum, so no second owner drifts.
     const auto type = playlistUpdateTypeFrom(updateType);
     if (!type) {
-        // Through the single emit path, so a bridge-local refusal has exactly
-        // the shape of a service-side one: the playlist-scoped settled signal,
-        // outcome `refused`, reason also shown in the error channel. Before the
-        // service, because a bad argument is bad regardless of session state.
-        // The offending string is caller text and is deliberately not echoed.
+        // Through the single emit path, so a local refusal looks exactly like a
+        // service-side one: settled signal, outcome `refused`, reason in the error
+        // channel. Before the service, since a bad argument is bad either way. The
+        // offending string is caller text and is never echoed.
         settle(static_cast<int>(MutationVerb::PlaylistUpdateClips), playlistId,
                static_cast<int>(MutationOutcome::Refused),
                QStringLiteral("That kind of playlist change is not one of "
@@ -282,9 +261,8 @@ void SunoMutationsSection::updatePlaylistClips(const QString& playlistId, const 
     if (!m) {
         return;
     }
-    // QVariantMap -> QJsonObject, forwarded verbatim: nothing inside is named,
-    // defaulted or interpreted, because the capture establishes only that
-    // `metadata` is an object.
+    // QVariantMap -> QJsonObject, verbatim: the capture only establishes that
+    // `metadata` is an object, so nothing inside is named or interpreted.
     QJsonObject json;
     for (auto it = metadata.constBegin(); it != metadata.constEnd(); ++it) {
         json.insert(it.key(), QJsonValue::fromVariant(it.value()));

@@ -64,10 +64,9 @@ f32 parseHms(QString text) {
 
 /// Split a segment's text across its measured bounds.
 ///
-/// This is interpolation INSIDE a range whisper measured, not onset detection.
-/// Every word it produces is flagged `interpolated` so a caller can show it as
-/// approximate; a one-word segment (what `-ml 1` mostly yields) is not flagged
-/// because its bounds are the segment's own.
+/// This is interpolation INSIDE a range whisper measured, not onset detection. Every word
+/// is flagged `interpolated` so a caller can show it as approximate; a one-word segment
+/// (what -ml 1 mostly yields) is not flagged, because its bounds are the segment's own.
 std::vector<WhisperWord> splitWords(const QString& text, f32 start, f32 end) {
     std::vector<WhisperWord> words;
     const QStringList tokens = text.split(QLatin1Char(' '), Qt::SkipEmptyParts);

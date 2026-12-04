@@ -20,11 +20,8 @@ bool RecordingBridge::s_burnInRunning = false;
 
 namespace {
 
-/// One burn-in job: the three files, and why it may not run yet.
-///
-/// Resolved in one place so the properties QML reads and the call
-/// burnInSubtitles() makes can never disagree about a filename or about whether
-/// the pass is allowed to run.
+/// One burn-in job: the three files and why it may not run. Resolved once, so the
+/// properties QML reads and burnInSubtitles() can never disagree.
 struct BurnInJob {
     fs::path input;
     fs::path subtitle;
@@ -35,51 +32,35 @@ struct BurnInJob {
 };
 
 /// Resolve the one job this bridge can offer: `inputPath`, or the last recording
-/// when that is empty.
-///
-/// There is deliberately no way to choose the subtitle file or the output. The
-/// whole design is that the document is the recording's own sidecar and the
-/// output is a new derived name -- a caller who could pick both would be able to
-/// ask the panel to promise one pair of files and then run another, which is the
-/// exact disagreement this single resolver exists to prevent.
+/// when empty. The subtitle and output are deliberately not caller-chosen — the
+/// panel must not be able to promise one pair of files and run another.
 BurnInJob describeBurnIn(const QString& currentFilePath, const QString& inputPath = {}) {
     BurnInJob job;
 
-    // Empty means "the last recording", the convention startRecording's
-    // outputPath already uses and RecordingPanel states as "Auto-generated if
-    // empty" (:132). The bridge holds the only candidate, so QML is never asked
-    // to thread a path through to reach a file it just made.
+    // Empty means "the last recording" (the same convention startRecording's
+    // outputPath uses), so QML never has to thread a path back for a file it just
+    // made.
     job.input = inputPath.isEmpty() ? fs::path(currentFilePath.toStdString())
                                     : fs::path(inputPath.toStdString());
 
-    // Derived only from an input that exists, so the public getters never answer
-    // ".ass" or "-burned" for a recording that was never made.
-    //
-    // The paths are resolved *before* the availability gate, and that is
-    // deliberate: the .ass sidecar is worth writing on a build that cannot burn
-    // it in -- it is the same document the MKV muxer takes as a soft track -- and
-    // a user reading only "unsupported" learns nothing about which files are
-    // involved. The gate still blocks the pass; it just does not hide the names.
+    // Derived only from an input that exists, so a getter never answers ".ass" or
+    // "-burned" for a recording that was never made.
+    // Resolved BEFORE the availability gate on purpose: the sidecar is worth
+    // writing on a build that cannot burn it in (the MKV muxer takes it as a soft
+    // track), and "unsupported" alone tells the user nothing about the files.
     if (!job.input.empty()) {
-        // "song-burned.mp4" rather than a counter: the name says what produced
-        // it, which is the discipline burnInSubtitles() asks for when it refuses
-        // to overwrite (:177-183). Deriving rather than prompting also means the
-        // panel can name the file *before* the click, so nothing is ever
-        // overwritten by surprise. A second pass has to be aimed elsewhere on
-        // purpose.
+        // "song-burned.mp4", not a counter: the name says what produced it and
+        // makes an overwrite impossible without aiming elsewhere, which is what
+        // burnInSubtitles() refuses to do silently.
         job.output = job.input;
         job.output.replace_extension();
         job.output += "-burned";
         job.output += job.input.extension();
 
-        // The subtitle document is read back off disk rather than regenerated
-        // from the live lyrics. That is what keeps the pass re-runnable after the
-        // user has moved on to another track -- which is the entire reason a
-        // post-pass exists rather than a mux-at-record-time -- and it means an
-        // edit to the .ass is the thing that changes the next render, not a code
-        // change. Beside the recording, by the repo's existing sidecar convention
-        // (SunoDownloader derives .srt and .txt the same way:
-        // SunoDownloader.cpp:452-460 and :489-492).
+        // Read off disk, not regenerated from live lyrics: that keeps the pass
+        // re-runnable after the user moved on, and an edit to the .ass becomes the
+        // thing that changes the next render. Beside the recording, per the existing
+        // sidecar convention (SunoDownloader derives .srt/.txt the same way).
         job.subtitle = job.input.replace_extension(".ass");
     }
 
@@ -145,10 +126,8 @@ void RecordingBridge::setVisualizer(vc::VisualizerWindow* visualizer) {
 }
 
 void RecordingBridge::setLyricsSync(vc::LyricsSync* sync) {
-    // A raw pointer, deliberately not a QPointer: the same lifetime the rest of
-    // the bridge set uses, and the same contract -- Application owns the
-    // LyricsSync (Application.cpp:429) and outlives every bridge. LyricsBridge
-    // stores its own the same way.
+    // Raw pointer, deliberately not a QPointer: Application owns the LyricsSync
+    // and outlives every bridge, and LyricsBridge stores its own the same way.
     s_lyricsSync = sync;
 }
 
@@ -227,12 +206,9 @@ void RecordingBridge::startRecording(const QString& outputPath)
         return;
     }
 
-    // The recorder captures pixels from the visualizer's own GL context, so a
-    // canvas that is not on screen is not a recording -- it is a file of frozen
-    // or empty frames, which is the "looks like it worked" failure this project
-    // refuses. Now that the transport bar offers Record from any view, this is
-    // reachable by a single click from the Library, so it refuses out loud
-    // instead of writing a broken file.
+    // Pixels come from the visualizer's own GL context, so an off-screen canvas
+    // records frozen frames — the "looks like it worked" failure. The transport bar
+    // offers Record from any view, so this refuses out loud.
     if (s_visualizer && !s_visualizer->isExposed()) {
         emit recordingError(QStringLiteral(
                 "The visualizer is not on screen. Open the Video tab, then record."));
@@ -253,40 +229,16 @@ void RecordingBridge::startRecording(const QString& outputPath)
         s_visualizer->setRecordingSize(settings.video.width, settings.video.height);
     }
 
-    // Where the karaoke subtitle document comes from, and why it is here.
-    //
-    // This bridge is the only layer that holds both ends: it already owns the
-    // recorder (setRecorder) and now the LyricsSync (setLyricsSync), and it is
-    // the only production caller of VideoRecorder::start at all. So it is the
-    // only place that can hand the recorder a document without either inventing
-    // a second start path or making the recorder reach upward.
-    //
-    // The two alternatives were checked, not assumed:
-    //
-    //   * Application computing it. Not available. Application never calls
-    //     VideoRecorder::start; the sole production caller is this function.
-    //     Routing it through Application would mean moving the settings build,
-    //     the container override and the visualizer hand-off out of here, i.e.
-    //     relocating the whole start sequence to reach one extra argument.
-    //   * The recorder calling LyricsSync itself. Rejected. The recorder's whole
-    //     relationship to ASS is "here are some bytes": no header under
-    //     src/recorder/ includes anything from src/lyrics/, and the one
-    //     include-level edge that does exist is VideoRecorderFFmpeg.cpp's call
-    //     into LyricsExport::splitAssStream, which is a deliberate one-function
-    //     edge and is not widened here. This bridge depends on src/lyrics/
-    //     already -- LyricsBridge.hpp includes lyrics/LyricsData.hpp -- so adding
-    //     one more is the layer's existing convention, not a new one.
-    //
-    // Read on the GUI thread, which is where LyricsSync's only writer runs
-    // (SunoController, and its own QTimer). LyricsSync is documented as
-    // deliberately lock-free single-threaded state (LyricsSync.hpp:85-88), so
-    // reading it from the thread that drives it is the only correct option, and
-    // startRecording is a Q_INVOKABLE, i.e. always on that thread.
-    //
-    // `subtitle` is a std::string, so it owns its bytes for the whole of
-    // VideoRecorder::start. The parameter is a view, and the view's only reader
-    // is ffmpeg_.init, which runs synchronously on this thread and copies before
-    // it returns.
+    // Where the karaoke document comes from, and why here: this bridge owns the
+    // recorder and the LyricsSync and is the only production caller of
+    // VideoRecorder::start, so it is the one place that can hand over a document
+    // without a second start path. Application never calls start(); making the
+    // recorder read LyricsSync would widen the one deliberate include edge
+    // (splitAssStream) and break "here are some bytes".
+    // Read on the GUI thread, where LyricsSync's only writer runs (SunoController);
+    // LyricsSync is lock-free single-threaded state (LyricsSync.hpp).
+    // `subtitle` is a std::string, so it owns its bytes for the whole call; the
+    // view's only reader is ffmpeg_.init, synchronous on this thread.
     const std::string subtitle = karaokeDocument();
 
     const auto result = s_recorder->start(settings, subtitle);
@@ -296,9 +248,8 @@ void RecordingBridge::startRecording(const QString& outputPath)
         return;
     }
 
-    // The encoder is ready first; only then enable renderer-side FBO/PBO
-    // capture.  VisualizerWindow defers this request if its native window has
-    // not been exposed yet, so one QML action still starts both halves.
+    // Encoder first, then renderer-side FBO/PBO capture. VisualizerWindow defers
+    // the request until its window is exposed, so one QML action starts both.
     if (s_visualizer) {
         s_visualizer->startRecording();
     } else {
@@ -308,17 +259,13 @@ void RecordingBridge::startRecording(const QString& outputPath)
 
 std::string RecordingBridge::karaokeDocument() const
 {
-    // The null checks mirror LyricsBridge::assDocument's exactly, including the
-    // reason: Application only creates the LyricsSync on the non-headless path
-    // (Application.cpp:381,429), so a null here is a real state, not a
-    // defensive fiction.
+    // Mirrors LyricsBridge::assDocument: Application only creates the LyricsSync
+    // on the non-headless path, so null is a real state.
     if (!s_lyricsSync || !s_lyricsSync->hasLyrics()) {
         return {};
     }
-    // Header-only documents are impossible from here -- hasLyrics() is
-    // !lyrics_.empty() -- so the muxer always gets either cues or nothing, and
-    // "nothing" is the empty string rather than a document it would have to
-    // refuse.
+    // Header-only documents cannot occur here (hasLyrics() is !lyrics_.empty()), so
+    // the muxer gets cues or the empty string, never a document to refuse.
     return vc::LyricsExport::toAssDocument(s_lyricsSync->getLyrics());
 }
 
@@ -342,11 +289,8 @@ void RecordingBridge::stopRecording()
 
 // ── Karaoke burn-in: the described state ─────────────────────────────────────
 
-// There is deliberately no `burnInSupported` getter: on a build without
-// libavfilter the unsupported reason *is* the blocked reason, so a boolean would
-// be a second, weaker answer to a question burnInBlockedReason already answers
-// in full -- and a QML boolean nobody reads is exactly the dead surface TODO.md
-// keeps finding in this bridge.
+// No `burnInSupported` getter: without libavfilter the unsupported reason *is* the
+// blocked reason, so a boolean would be a weaker second answer.
 QString RecordingBridge::burnInUnavailableReason() const {
 #if CHADVIS_HAS_AVFILTER
     return QString::fromStdString(vc::burnInUnavailableReason());
@@ -399,33 +343,20 @@ void RecordingBridge::burnInSubtitles(const QString& inputPath) {
     options.inputVideo = job.input;
     options.subtitleFile = job.subtitle;
     options.outputVideo = job.output;
-    // videoCodec is left empty on purpose. Empty means "re-encode with the
-    // input's own codec", which is what a visual-only edit should do: forcing
-    // the codec currently selected in the panel above would silently change the
-    // codec of a file the user chose as a subtitle pass, and the container is
-    // already fixed by the derived filename.
-    //
-    // crf is read from the same config the recording used, exactly as
-    // videoCodec() reads its codec, so the pass does not introduce a quality
-    // knob the rest of the panel does not already have -- and no new config key
-    // is needed. fontsDir stays empty too: the filter's only font option is a
-    // search directory, and which face renders comes from the document's
-    // [V4+ Styles] row, so the honest workflow is "edit the .ass, run it again".
+    // videoCodec stays empty: that means "re-encode with the input's own codec",
+    // which is what a visual-only edit should do. crf comes from the same config
+    // the recording used, so the pass adds no quality knob the panel lacks.
+    // fontsDir stays empty too: the face comes from the document's [V4+ Styles]
+    // row, so the workflow is "edit the .ass, run it again".
     options.crf = static_cast<int>(vc::Config::instance().recording().video.crf);
 
     s_burnInRunning = true;
     emit burnInStateChanged();
 
-    // Off the GUI thread on purpose. A full re-encode of a long recording takes
-    // minutes, and running it inline would freeze the window -- which is the
-    // same "the UI looks broken" failure the in-progress state exists to avoid,
-    // just arrived at from the other direction.
-    //
-    // BurnInOptions is captured by value and owns three paths, so nothing
-    // borrowed crosses the thread boundary. The outcome is marshalled back with
-    // the same queued QMetaObject::invokeMethod the recorder's own signals use
-    // (see connectRecorderSignals, above), so every signal is emitted on the GUI
-    // thread.
+    // Off the GUI thread: a full re-encode takes minutes and would freeze the
+    // window. BurnInOptions is captured by value and owns its paths, so nothing
+    // borrowed crosses the boundary; the outcome returns via the same queued
+    // invokeMethod the recorder's signals use, so every signal is on the GUI thread.
     burnInWorker_ = vc::JThread([this, options = std::move(options)]() {
         const auto result = vc::burnInSubtitles(options);
         const bool ok = result.isOk();

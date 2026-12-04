@@ -44,22 +44,15 @@ public:
     ~SunoLibraryManager() override;
 
     void refreshLibrary(int page = 1);
-    /// Fetch the next feed page using the client's next_cursor (no-op when
-    /// the current page reports exhaustion or a fetch is in flight).
-    /// After a mid-sync failure this retries the failed page: pagesLoaded_
-    /// keeps the successful pages and the request reuses the held cursor
-    /// rather than restarting from page one (T0334).
+    /// Fetch the next feed page using the held cursor; no-op when the page reports
+    /// exhaustion or a fetch is in flight. After a mid-sync failure this retries the
+    /// failed page from the held cursor instead of restarting at page one (T0334).
     void requestNextPage();
-    /// Server-side library search (T0366): the one opt-in remote entry point.
-    /// A non-empty term is sent as filters.searchText on every subsequent
-    /// fetchLibraryPage (first page and every resumed/next page); an empty
-    /// term omits searchText and returns to the unfiltered feed. A term
-    /// change discards the previous accumulation and starts a NEW feed
-    /// (null cursor) instead of appending. If a fetch is in flight, that
-    /// stale page is discarded on arrival and the new feed starts after it;
-    /// the auto-page timer never pages the old cursor under a new term.
-    /// The QML client-side filter (SunoBridge::updateFilteredClips) is
-    /// untouched and still applies on top.
+    /// Server-side library search (T0366), the one opt-in remote entry point. A
+    /// non-empty term rides as `filters.searchText` on every fetch; a term change
+    /// discards the accumulation and starts a NEW feed (null cursor) rather than
+    /// appending, and an in-flight page issued under the old term is discarded on
+    /// arrival. The QML-side filter still applies on top.
     void setSearchText(const QString& searchText);
     const QString& searchText() const { return searchText_; }
     void syncDatabase(bool forceAuth);
@@ -77,23 +70,18 @@ signals:
     void authenticationRequired();
     void hasMorePagesChanged();
     void libraryFetchFailed(const QString& reason);
-    /// One sync attempt ended, and this is the only place that says whether it
-    /// ended COMPLETELY (T0167).
+    /// One sync attempt ended, and whether it ended COMPLETELY (T0167).
     ///
-    /// `libraryUpdated` fires after every page with the accumulated list, so by
-    /// the time a sync dies mid-way the UI has already received a partial
-    /// library that looks identical to a finished one -- the failure arrives on
-    /// a different channel and nothing connects the two. This fires ONCE per
-    /// attempt, on every exit path: `complete` true only when the feed itself said
-    /// the cursor was exhausted; false for a transport failure or an
-    /// unparseable page, with `reason` carrying which.
+    /// `libraryUpdated` fires per page with the accumulated list, so a sync that
+    /// dies mid-way leaves the UI holding a partial library indistinguishable from
+    /// a finished one. This fires once per attempt on every exit path: `complete`
+    /// only when the feed said the cursor was exhausted, false for a transport
+    /// failure or unparseable page, with `reason` naming which.
     ///
-    /// `expectedTotal` is deliberately absent. The captured /api/feed/v3
-    /// contract carries no total (ENDPOINT-INVENTORY.md 5.2: clips, has_more,
-    /// next_cursor -- nothing else), so any number here would be invented, and
-    /// an invented total that agrees with a truncated sync is precisely the
-    /// lie this signal exists to stop telling. `elapsedMs` and the page count
-    /// are the only honest measurements available.
+    /// No `expectedTotal`: the captured /api/feed/v3 contract has none
+    /// (clips, has_more, next_cursor), and an invented total that agrees with a
+    /// truncated sync is the lie this signal exists to stop. `elapsedMs` and the
+    /// page count are the only honest measurements available.
     void librarySyncSettled(bool complete, int pagesFetched, int clipCount,
                             qint64 elapsedMs, const QString& reason);
 
@@ -101,10 +89,9 @@ private:
     SunoClient* client_;
     SunoDatabase& db_;
 
-    /// Retained per the vc::Signal contract (Signal.hpp): the signal keeps no
-    /// lifetime link to its subscribers, so these ids are disconnected in the
-    /// destructor -- otherwise a SunoClient outliving this manager calls a
-    /// freed `this` on its next emit.
+    /// Per the vc::Signal contract: signals keep no lifetime link to subscribers, so
+    /// these are disconnected in the destructor - otherwise a SunoClient outliving
+    /// this manager emits into a freed `this`.
     std::size_t libraryFetchedConnectionId_{0};
     std::size_t errorOccurredConnectionId_{0};
 
@@ -112,44 +99,37 @@ private:
     bool isSyncing_ = false;
     bool credentialRefreshPending_ = false;
     int pendingPage_ = 1;
-    int pagesLoaded_ = 0; ///< Number of feed pages pulled this sync session
+    int pagesLoaded_ = 0; ///< Feed pages pulled this sync session
     bool hasMorePages_ = false;
-    /// T0366: the active server-side search term. Empty = unfiltered feed.
+    /// Active server-side search term; empty means the unfiltered feed (T0366).
     QString searchText_;
-    /// T0366: bumped on every term change so a page issued under a previous
-    /// term can be recognised as stale and discarded instead of appended.
+    /// Bumped on every term change, so a page issued under a previous term is
+    /// recognised as stale and discarded (T0366).
     quint64 searchGeneration_ = 0;
     /// Generation of the in-flight page, and whether one is in flight.
     quint64 fetchGeneration_ = 0;
     bool fetchInFlight_ = false;
-    /// A term changed mid-sync: after the in-flight page settles, start the
-    /// new term's feed from page one. Set only while isSyncing_ /
-    /// credentialRefreshPending_ is true; the auto-page timer checks it
-    /// before paging the old cursor.
+    /// A term changed mid-sync: start the new feed from page one once the in-flight
+    /// page settles. Only set while a sync is live, so the auto-page timer never
+    /// pages the old cursor under a new term.
     bool pendingSearchRestart_ = false;
-    /// T0167: one verdict per refresh attempt. Reset when an attempt starts,
-    /// set by settleSync, so a page that trips two failure channels reports once.
+    /// One verdict per refresh attempt (T0167): reset when an attempt starts, set by
+    /// settleSync, so a page tripping two failure channels reports once.
     bool syncSettled_ = true;
-    /// T0167: when the current sync started, so a settled report can say how
-    /// long it ran. Invalid means no sync is or was in flight.
+    /// When the current sync started; invalid means none is or was in flight.
     QElapsedTimer syncClock_;
-    /// Retained per the vc::Signal contract, like the two ids above: the
-    /// library-page failure channel keeps no lifetime link to its subscriber.
+    /// Disconnected in the destructor like the ids above.
     std::size_t libraryPageFailedConnectionId_{0};
 
     void onCredentialsRestored();
     void onLibraryFetched(const std::vector<SunoClip>& clips);
-    /// Start the current searchText_'s feed from page one through the
-    /// credential-gated path (same as refreshLibrary(1)). Callers reset the
-    /// accumulation before calling.
+    /// Start searchText_'s feed from page one through the credential-gated path;
+    /// callers reset the accumulation first.
     void beginFreshSearchFeed();
-    /// T0167: the single exit from a sync attempt. Every end -- feed exhausted,
-    /// transport failure, unparseable page, lost session -- goes through here,
-    /// so completeness is reported exactly once per attempt and never
-    /// contradicted by a second, differing verdict. A mid-sync failure does
-    /// not end the session for good: pagesLoaded_ and the held cursor survive,
-    /// and requestNextPage() resumes from the failed page (T0334), reporting
-    /// its own verdict on the resumed leg.
+    /// The single exit from a sync attempt (T0167): exhausted, transport failure,
+    /// unparseable page or lost session all land here, so completeness is reported
+    /// exactly once. A mid-sync failure does not end the session - pagesLoaded_ and
+    /// the held cursor survive and requestNextPage() resumes from the failed page.
     void settleSync(bool complete, const QString& reason);
 };
 

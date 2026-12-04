@@ -27,26 +27,18 @@ namespace vc::suno {
 
 namespace {
 
-// ── Advisory-lock primitives ─────────────────────────────────────────────────
-//
+// ── Advisory-lock primitives ──
 // Same shape as src/recorder/VideoRecorderFFmpeg.cpp:42-87, deliberately not
-// shared: the two callers need opposite halves of it. The recorder may
-// legitimately find its output path already present, so it needs the lock to
-// arbitrate two legitimate claimants. This queue refuses to touch a path that
-// exists at all (O_EXCL) and uses the lock only to tell a crashed leftover
-// apart from a live writer.
-//
-// The probe below is meaningful within one process and not just across
-// programs: BSD flock() treats two descriptors for the same file as
-// independent -- "an attempt to lock the file using one of these file
-// descriptors may be denied by a lock that the calling process has already
-// placed via another file descriptor".
+// shared: the recorder arbitrates two legitimate claimants, while this queue
+// refuses any existing path (O_EXCL) and locks only to tell a crashed leftover
+// from a live writer. The probe works within one process too: BSD flock() treats
+// two descriptors for the same file as independent.
 
 #ifdef Q_OS_WIN
 
-// A HANDLE, not a CRT fd: `_get_osfhandle` returns an intptr_t, and narrowing
-// it to int truncates a 64-bit handle into an invalid one -- every LockFileEx
-// then fails, and every existing part file reads as a live writer.
+// A HANDLE, not a CRT fd: `_get_osfhandle` returns intptr_t, and narrowing to int
+// truncates a 64-bit handle — every LockFileEx then fails and every part file
+// reads as a live writer.
 using NativeHandle = intptr_t;
 
 NativeHandle nativeHandleOf(QFile& file) { return _get_osfhandle(static_cast<int>(file.handle())); }
@@ -137,27 +129,13 @@ constexpr std::array<const char*, 12> kHttpMonths{"Jan", "Feb", "Mar", "Apr", "M
 
 /// Parse an HTTP-date (RFC 9110 5.6.7) into a UTC epoch.
 ///
-/// Hand-rolled on purpose, because Qt's own parser cannot be used here and the
-/// failure is silent. Measured against the Qt 6.11.1 on this machine:
-/// `QDateTime::fromString(s, Qt::RFC2822Date)` returns an **invalid** QDateTime
-/// for "Sun, 06 Nov 1994 08:49:37 GMT" -- the exact example in RFC 2822, and
-/// the exact spelling IMF-fixdate (RFC 9110's only mandated HTTP-date form)
-/// mandates -- and for every "GMT"/"UT"/"UTC" spelling, because RFC 2822's
-/// timezone token is a *named* zone that Qt does not accept in that position.
-///
-/// A CORRECTION to the earlier version of this comment, which claimed Qt
-/// "silently ignores" numeric offsets too. It does not. Measured on the same Qt:
-///   "...08:49:37 +0000" -> 784111777  (exact)
-///   "...08:49:37 +0100" -> 784108177  (exact)
-///   "...08:49:37 -0500" -> 784129777  (exact)
-/// The original evidence compared against
-/// `QDateTime::fromString("2026-01-01T00:00:00", ISODate).toUTC()`, which is a
-/// *local-time* parse -- it measured this machine's UTC offset, not a Qt bug.
-/// Hand-parsing is still correct, but for exactly one reason: **named** zones are
-/// unparseable. A numeric offset would have been fine.
-///
-/// The weekday is required to be present and is then discarded: RFC 9110 5.6.7
-/// makes it redundant and requires recipients to accept a mismatched one.
+/// Hand-rolled because Qt cannot: on Qt 6.11.1 `QDateTime::fromString(s,
+/// Qt::RFC2822Date)` returns an INVALID QDateTime for "Sun, 06 Nov 1994 08:49:37
+/// GMT" and every GMT/UT/UTC spelling, because RFC 2822's zone token is a named
+/// zone Qt will not accept there. Numeric offsets do parse exactly (+0000,
+/// +0100, -0500 measured) — named zones are the only reason for this function.
+/// The weekday must be present and is then discarded: RFC 9110 makes it redundant
+/// and requires accepting a mismatched one.
 std::optional<std::int64_t> parseHttpDate(const QByteArray& value,
                                           const std::int64_t nowEpochSecs) {
     const QString text = QString::fromLatin1(value);
@@ -183,28 +161,20 @@ std::optional<std::int64_t> parseHttpDate(const QByteArray& value,
     const int minute = hms[1].toInt();
     const int second = hms[2].toInt();
 
-    // Widths are lenient -- a hand-rolled server that emits "6 Nov" is common
-    // enough to be worth accepting. Ranges are not, and the measured reason is
-    // sharper than "an unchecked field yields a wrong time": QTime REJECTS an
-    // out-of-range field, yet QDateTime{d, invalidQTime, UTC}.isValid() is TRUE
-    // and its toSecsSinceEpoch() is MIDNIGHT of that day. Measured on Qt 6.11.1:
-    //   QTime(8,49,60).isValid()                          -> false
-    //   QDateTime(QDate(1994,11,6), QTime(8,49,60), UTC)
-    //       .toSecsSinceEpoch()                           -> 784080000, midnight
-    // So the !when.isValid() guard below cannot catch a bad field: QDateTime
-    // claims valid and substitutes a plausible instant. `Retry-After:
-    // Sun, 06 Nov 1994 08:49:60 GMT` therefore parsed as -31 717 seconds --
-    // a leap-second hint read as "retry immediately", clamped up to the 1 s
-    // floor. RFC 9110 does permit time-second 60, but Qt cannot represent it, so
-    // reject it and let the caller fall back to the backoff ladder.
+    // Widths are lenient (a server emitting "6 Nov" is common); ranges are not,
+    // for a measured reason: QTime rejects an out-of-range field, yet
+    // QDateTime{d, invalidQTime, UTC}.isValid() is TRUE and reports MIDNIGHT
+    // (QTime(8,49,60) invalid, toSecsSinceEpoch 784080000 on Qt 6.11.1). So the
+    // isValid() guard below cannot catch a bad field. `...08:49:60 GMT` parsed as
+    // -31 717 s, a leap-second hint read as "retry now". RFC 9110 permits
+    // time-second 60 but Qt cannot represent it: reject and use the ladder.
     if (day < 1 || day > 31 || month < 1 || month > 12 || hour > 23 || hour < 0 || minute > 59 ||
         minute < 0 || second > 59 || second < 0) {
         return std::nullopt;
     }
 
-    // Zone: the four names RFC 9110 lists as accepted, or an explicit numeric
-    // offset. An unrecognised zone is malformed rather than assumed to be UTC --
-    // guessing here is the fail-open this class exists to avoid.
+    // Zone: the four names RFC 9110 accepts, or a numeric offset. An unrecognised
+    // zone is malformed, not assumed UTC — the fail-open this class exists to avoid.
     std::int64_t zoneOffsetSecs = 0;
     const QString zone = clock[4];
     if (zone.compare("GMT", Qt::CaseInsensitive) == 0 ||
@@ -235,13 +205,10 @@ std::optional<std::int64_t> parseRetryAfter(const QByteArray& headerValue,
     const QByteArray trimmed = headerValue.trimmed();
     if (trimmed.isEmpty()) return std::nullopt;
 
-    // delta-seconds form. QByteArray::toLongLong consumes the *whole* string or
-    // reports failure -- measured on this Qt: "5s" returns ok=false with 0, so
-    // trailing garbage cannot be silently read as a valid number, and a
-    // 23-digit overflow also returns ok=false rather than saturating. It does
-    // accept a leading '-', and RFC 9110's delta-seconds is 1*DIGIT with no
-    // sign, so a negative hint is treated as unparseable rather than clamped
-    // into a plausible-looking zero.
+    // delta-seconds form. toLongLong consumes the whole string or fails ("5s" ->
+    // ok=false), and a 23-digit overflow fails rather than saturating. It accepts
+    // a leading '-', which RFC 9110's 1*DIGIT does not, so a negative hint is
+    // unparseable rather than clamped to a plausible zero.
     bool ok = false;
     const qlonglong seconds = trimmed.toLongLong(&ok);
     if (ok && seconds >= 0) return std::optional<std::int64_t>{static_cast<std::int64_t>(seconds)};

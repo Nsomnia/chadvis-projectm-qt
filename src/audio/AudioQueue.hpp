@@ -1,11 +1,7 @@
-// Version: 1.1.0
-// Last Edited: 2026-08-25 12:00:00
-// Description: Lock-free SPSC audio queues using moodycamel::ReaderWriterQueue
-//              Two-queue pattern: viz (visualizer) + rec (recorder)
-//              Producers hand over an AudioChunk view; queues store AudioFrame values.
-//              The third queue used to be ana (analyzer); its only consumer was the
-//              engine's analyzer worker, which computed a spectrum nothing read, so
-//              the queue only ever filled and dropped.
+// Lock-free SPSC audio queues (moodycamel::ReaderWriterQueue) with the two-queue pattern:
+// viz for the visualizer, rec for the recorder. Producers hand over an AudioChunk view;
+// the queues store AudioFrame values. The old third (ana) queue is gone: its only consumer
+// computed a spectrum nothing read, so it only ever filled and dropped.
 
 #pragma once
 
@@ -39,14 +35,11 @@ struct alignas(64) AudioFrame {
 };
 
 /**
- * Lock-free audio queue manager with two-queue pattern.
- * 
- * AudioEngine (producer) pushes to both queues.
- * VisualizerRenderer (consumer) pops from vizQueue.
- * VideoRecorderThread (consumer) pops from recQueue.
- * 
- * Thread safety: SPSC semantics - single producer, single consumer per queue.
- * No mutexes in the audio callback path.
+ * Lock-free audio queue manager. AudioEngine (producer) pushes to both queues,
+ * VisualizerRenderer pops vizQueue, VideoRecorderThread pops recQueue.
+ *
+ * Thread safety: SPSC semantics -- one producer, one consumer per queue, no mutex on the
+ * audio callback path.
  */
 class AudioQueue {
 public:
@@ -65,10 +58,9 @@ public:
     // ========================================================================
 
     /**
-     * Push interleaved PCM to all three consumer queues (viz/rec/ana).
-     * @param chunk Non-owning view of interleaved samples; must stay valid
-     *              until this call returns.
-     * @return true if pushed successfully, false if dropped or empty input
+     * Push interleaved PCM to both consumer queues (viz/rec).
+     * @param chunk Non-owning view of interleaved samples; must stay valid until return.
+     * @return false if dropped or empty input.
      */
     bool pushAll(const AudioChunk& chunk) {
         // Publish the rate the producer observed the sink running at, so the
@@ -96,36 +88,21 @@ public:
     // Consumer API (called from VisualizerRenderer / VideoRecorderThread)
     // ========================================================================
 
-    /**
-     * Pop a frame from visualizer queue.
-     * @param frame Output frame
-     * @return true if frame was popped, false if queue empty
-     */
     bool popViz(AudioFrame& frame) { return vizQueue_.try_dequeue(frame); }
 
-    /**
-     * Pop a frame from recorder queue.
-     * @param frame Output frame
-     * @return true if frame was popped, false if queue empty
-     */
     bool popRec(AudioFrame& frame) { return recQueue_.try_dequeue(frame); }
 
     /**
-     * Pop multiple frames from visualizer queue into a flat buffer.
-     * Useful for batch processing in visualizer.
-     * @param buffer Output buffer for interleaved samples
-     * @param maxFrames Maximum frames to pop
-     * @return Number of frames actually popped
+     * Pop up to maxFrames frames from the visualizer queue into a flat buffer.
+     * @return Number of frames actually popped.
      */
     u32 popVizBatch(float* buffer, u32 maxFrames) {
         return popBatchInternal(vizQueue_, buffer, maxFrames);
     }
 
     /**
-     * Pop multiple frames from recorder queue into a flat buffer.
-     * @param buffer Output buffer for interleaved samples
-     * @param maxFrames Maximum frames to pop
-     * @return Number of frames actually popped
+     * Pop up to maxFrames frames from the recorder queue into a flat buffer.
+     * @return Number of frames actually popped.
      */
     u32 popRecBatch(float* buffer, u32 maxFrames) {
         return popBatchInternal(recQueue_, buffer, maxFrames);
@@ -149,10 +126,9 @@ public:
     /** Get total frames pushed (for diagnostics) */
     u64 totalPushed() const { return totalPushed_.load(std::memory_order_relaxed); }
 
-    /** The sample rate of the most recent push, as the producer observed the
-     *  sink running. The 48 kHz default only survives until the first push;
-     *  a 44.1 kHz sink must not be batch-sized as 48 kHz or projectM is
-     *  misfed ~9% of each second's PCM and beat detection drifts. */
+    /** Sample rate of the most recent push, as the producer observed the sink running.
+     *  The 48 kHz default only survives until the first push: batch-sizing a 44.1 kHz sink
+     *  as 48 kHz misfeeds projectM ~9% of each second's PCM and beat detection drifts. */
     u32 sampleRate() const { return lastPushedSampleRate_.load(std::memory_order_relaxed); }
     /** Reset all counters */
     void resetCounters() {
@@ -214,16 +190,12 @@ private:
             }
 
             if (!queue.try_enqueue(frame)) {
-                // The whole remainder is lost, not just the chunk that was
-                // refused: the loop returns here, so `remaining` samples never
-                // reach this queue and were never offered to it either.
-                // Counting only `chunkSize` (one AUDIO_FRAME_SAMPLES, i.e. 8)
-                // made a 512-frame push into a capacity-1 queue report 8 drops
-                // instead of 504, while totalPushed_ still counted all 512 --
-                // so "pushed minus dropped" claimed 504 samples had reached the
-                // visualizer and the recorder when 8 had. dropCount has to mean
-                // "frames this queue refused" to be comparable with
-                // totalPushed_ at all.
+                // The whole remainder is lost, not just the refused chunk: the loop
+                // returns, so `remaining` samples never reach this queue and were never
+                // offered. Counting only chunkSize (8) made a 512-frame push into a
+                // capacity-1 queue report 8 drops instead of 504 while totalPushed_
+                // counted all 512, so "pushed minus dropped" claimed 504 arrived when 8
+                // had. dropCount must mean "frames this queue refused" to be comparable.
                 dropCount.fetch_add(remaining, std::memory_order_relaxed);
                 return false;
             }

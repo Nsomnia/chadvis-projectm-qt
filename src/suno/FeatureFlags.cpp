@@ -9,20 +9,10 @@ namespace vc::suno {
 
 namespace {
 
-// ── Precondition on the enum order this file does not own ───────────────────
-// The resolution order compares evidence grades against a floor, and `enum class`
-// has no `<`, so the comparison is on `static_cast<int>`. That is only correct if
-// `Captured` is the lowest-valued enumerator, i.e. strictly the strongest grade.
-//
-// This was written against a stub with three grades and then compiled against the
-// real four-grade enum (`Captured`, `Registered`, `ResponseValue`, `Lead`), which
-// is why the check asserts a *property* rather than transcribing a literal list: a
-// transcription would have needed editing every time a grade was added, and the
-// thing that must not change is the ranking, not the roster. `ResponseValue`
-// landing between `Registered` and `Lead` is correct on its own terms — a host
-// seen only inside another host's response is stronger evidence than a bundle
-// string and weaker than a 401 that demonstrably carried a credential — and it
-// does not disturb the only comparison this file makes.
+// ── Precondition on the enum order this file does not own ──
+// Grades are compared through static_cast<int> (enum class has no `<`), so Captured
+// must stay the lowest-valued, strongest grade. The asserts check the property, not
+// the roster: the ranking is what must not change.
 static_assert(static_cast<int>(hosts::Evidence::Captured) == 0,
               "vc::suno::hosts::Evidence must keep Captured at 0: GateResolver "
               "orders surfaces by comparing static_cast<int> of a grade against "
@@ -42,16 +32,15 @@ static_assert(static_cast<int>(hosts::Tier::Production) == 0 &&
     return static_cast<int>(evidence);
 }
 
-/// Stronger evidence has a lower number, so "at least as evidenced as the floor"
-/// is `<=`. `Captured` is the only floor any gate in this catalog is held to.
+/// Stronger evidence has a lower number, so "at least as evidenced as the floor" is
+/// `<=`. Captured is the only floor any gate here is held to.
 [[nodiscard]] constexpr bool meetsFloor(const hosts::Evidence actual,
                                         const hosts::Evidence floor) noexcept {
     return rank(actual) <= rank(floor);
 }
 
-/// A grade as a reader would say it. Named locally rather than via a
-/// `toString(hosts::Evidence)`: this file must not add a second owner for a
-/// grade vocabulary that `CapturedHosts` may well name itself.
+/// A grade as a reader would say it. Local, so this file does not become a second
+/// owner of a vocabulary CapturedHosts names itself.
 [[nodiscard]] const char* evidenceGrade(const hosts::Evidence evidence) noexcept {
     switch (evidence) {
         case hosts::Evidence::Captured:
@@ -66,9 +55,7 @@ static_assert(static_cast<int>(hosts::Tier::Production) == 0 &&
     }
     return "ungraded";
 }
-/// A tier as a reader would say it. Local, for the same reason `evidenceGrade`
-/// is: this file must not become a second owner of a vocabulary `CapturedHosts`
-/// may name itself.
+/// A tier as a reader would say it. Local, for the same reason as evidenceGrade.
 [[nodiscard]] const char* tierName(const hosts::Tier tier) noexcept {
     switch (tier) {
         case hosts::Tier::Production:
@@ -81,10 +68,8 @@ static_assert(static_cast<int>(hosts::Tier::Production) == 0 &&
     return "unknown";
 }
 
-/// The sentence for an exclusion. Carries the decision, not the consequence:
-/// a user reading "this client will not cancel your subscription" learns
-/// something, and a future maintainer reading the `MoneyMoving` branch learns
-/// why reopening it is a product conversation and not a missing endpoint.
+/// The sentence for an exclusion: carries the decision, not the consequence, so
+/// reopening one reads as a product conversation rather than a missing endpoint.
 [[nodiscard]] std::string exclusionSentence(const ExclusionReason reason) {
     switch (reason) {
         case ExclusionReason::MoneyMoving:
@@ -112,9 +97,8 @@ static_assert(static_cast<int>(hosts::Tier::Production) == 0 &&
         const std::size_t comma = csv.find(',', start);
         const std::size_t end = comma == std::string_view::npos ? csv.size() : comma;
         std::string_view token = csv.substr(start, end - start);
-        // Tolerate "a, b" and "a,b" alike. The catalog is written by hand, and a
-        // leading space that silently became part of a flag name would turn a
-        // ServerGated verdict into an unexplainable one.
+        // Tolerate "a, b" and "a,b": a leading space inside a flag name would turn
+        // a ServerGated verdict into an unexplainable one.
         while (!token.empty() && (token.front() == ' ' || token.front() == '\t')) {
             token.remove_prefix(1);
         }
@@ -132,14 +116,12 @@ static_assert(static_cast<int>(hosts::Tier::Production) == 0 &&
     return out;
 }
 
-// ── The catalog ─────────────────────────────────────────────────────────────
-// Every `evidence` value is the grade of the surface as a whole, which is the
-// *weakest* grade among the routes behind it. A `[T1]` status read sitting next
-// to an uncaptured submission route makes the surface a reader, not a
-// capability, and saying so in `note` is the difference between a catalog and a
-// wish list. Sources: `docs/suno_api/ENDPOINT-INVENTORY.md` §4 (the sole
-// master), `src/suno/SunoEndpoints.hpp` (the implementation mirror, never the
-// evidence), and the 2026-09-28 recon as recorded in the backlog.
+// ── The catalog ──
+// Each `evidence` is the *weakest* grade among the routes behind the surface: a [T1]
+// status read beside an uncaptured submission route makes the surface a reader, not a
+// capability, and `note` says so. Sources: ENDPOINT-INVENTORY §4 (the sole master),
+// SunoEndpoints.hpp (the implementation mirror, never the evidence), and the
+// 2026-09-28 recon in the backlog.
 constexpr std::array<FeatureDefinition, kFeatureGateCount> kCatalog{{
         {FeatureGate::Library, "Library", "library", hosts::Evidence::Captured, "",
          hosts::Tier::Production, ExclusionReason::None,
@@ -464,10 +446,8 @@ SessionCapabilities parseSessionCapabilities(const QJsonObject& envelope) {
         const std::string name = it.key().toStdString();
         const QJsonValue value = it.value();
         if (!value.isBool()) {
-            // Recorded rather than dropped, per the tolerance rule. A non-bool
-            // is not an explicit `false`, so it lands in `flags` (enabled) and
-            // in `flagsNonBool` (diagnosed) -- see the header for why that is
-            // the right side of the line.
+            // Recorded, not dropped: a non-bool is not an explicit false, so it lands in
+            // `flags` (enabled) and `flagsNonBool` (diagnosed).
             caps.flags.insert(name);
             caps.flagsNonBool.insert(name);
             continue;
@@ -475,18 +455,13 @@ SessionCapabilities parseSessionCapabilities(const QJsonObject& envelope) {
         (value.toBool() ? caps.flags : caps.flagsFalse).insert(name);
     }
 
-    // Everything else is preserved verbatim and never interpreted. `roles` is
-    // `{}` anonymously and populated when authenticated; `statsigCustom` is the
-    // only observed carrier of plan and US state; `dataSharingConsent` was
-    // never characterised by any capture, which is a reason to preserve it
-    // untouched rather than a reason to parse it.
+    // Everything else is preserved verbatim and never interpreted: `roles` is empty
+    // anonymously, `statsigCustom` is the only observed carrier of plan and US state,
+    // `dataSharingConsent` was never characterised by any capture.
     //
-    // The KeyShape is deliberately discarded on all four. "Preserve verbatim"
-    // and "record that this key had the wrong type" are different contracts, and
-    // for these four the honest verbatim answer to a wrong-typed key is an empty
-    // object -- which is what `pickNested` leaves behind. `flags` is the one key
-    // whose shape changes the meaning of what we know (absent vs unparseable),
-    // so it is the one key whose shape is kept.
+    // KeyShape is discarded on all four: a wrong-typed key honestly becomes an empty
+    // object. `flags` is the one key whose shape changes what we know (absent vs
+    // unparseable), so it is the one shape kept.
     const auto discardShape = [](KeyShape) {};
     discardShape(pickNested(envelope, QStringLiteral("roles"), caps.roles));
     discardShape(
@@ -495,11 +470,9 @@ SessionCapabilities parseSessionCapabilities(const QJsonObject& envelope) {
     discardShape(
             pickNested(envelope, QStringLiteral("data_sharing_consent"), caps.dataSharingConsent));
 
-    // configs.gen-endpoint is the server-selected generate route. `configs` is
-    // null on every anonymous read and populates only when authenticated, so the
-    // presence of this one value is itself a signal -- and its absence must not
-    // be guessed into a default route, which is how a constructed path gets
-    // wired by accident.
+    // configs.gen-endpoint is the server-selected generate route: null on every
+    // anonymous read, so its presence is itself a signal. Absence must never be
+    // guessed into a default route.
     QJsonObject configs;
     if (pickNested(envelope, QStringLiteral("configs"), configs) == KeyShape::Object) {
         const QJsonValue endpoint = configs.value(QStringLiteral("gen-endpoint"));
@@ -525,8 +498,7 @@ const FeatureDefinition* findFeature(const FeatureGate gate) noexcept {
     if (index >= kCatalog.size()) {
         return nullptr;
     }
-    // The index is the gate's position, which the static_assert above pinned to
-    // the catalog's ordering. No search, and no way for the two to disagree.
+    // The index is the gate's position, pinned to catalog order by static_assert.
     return &kCatalog[index];
 }
 
@@ -541,11 +513,9 @@ bool GateResolver::switchMayHold(const FeatureGate gate) const {
     if (def == nullptr) {
         return false;
     }
-    // Deliberately does NOT consult the tier or the server flags. The switch is
-    // this client's own intent -- "we would use this if the server let us" --
-    // and must be settable while the verdict is ServerGated. Reading the tier
-    // here would make the switch a mirror of the verdict, and then it would
-    // carry no information the verdict does not already carry.
+    // Deliberately ignores tier and server flags: the switch is this client's intent
+    // ("we would use this if the server let us") and must be settable while the
+    // verdict is ServerGated, or it would mirror the verdict and carry nothing.
     if (def->exclusion != ExclusionReason::None) {
         return false;
     }
@@ -554,9 +524,8 @@ bool GateResolver::switchMayHold(const FeatureGate gate) const {
 
 bool GateResolver::setLocallyEnabled(const FeatureGate gate, const bool enabled) {
     if (enabled && !switchMayHold(gate)) {
-        // No state change. Storing `true` for an evidence-blocked or excluded
-        // gate would put two contradictory answers in one object, and something
-        // downstream would eventually believe the wrong one.
+        // No state change: storing true for an evidence-blocked or excluded gate
+        // would leave two contradictory answers downstream.
         return false;
     }
     const auto index = static_cast<std::size_t>(gate);
@@ -570,26 +539,23 @@ bool GateResolver::setLocallyEnabled(const FeatureGate gate, const bool enabled)
 GateVerdict GateResolver::evaluate(const FeatureGate gate) const {
     const FeatureDefinition* def = findFeature(gate);
     if (nullptr == def) {
-        // Unreachable for every enumerator in this header: the static_assert
-        // above guarantees one row per gate. EvidenceBlocked is the
-        // conservative verdict, and the sentence blames the catalog rather than
-        // the evidence, because the catalog is what is missing here.
+        // Unreachable today (one row per gate is asserted). EvidenceBlocked is the
+        // conservative verdict and the sentence blames the catalog, which is what is
+        // actually missing.
         return {GateStatus::EvidenceBlocked, gate,
                 QStringLiteral("No catalog entry exists for this gate.")};
     }
 
-    // 1. Excluded -- a hard-coded product or legal decision, ahead of everything
-    //    else. Not even a capture can move it.
+    // 1. Excluded: a product or legal decision, ahead of everything. A capture
+    //    cannot move it.
     if (def->exclusion != ExclusionReason::None) {
         return {GateStatus::Excluded, gate,
                 QString::fromStdString(exclusionSentence(def->exclusion))};
     }
 
-    // 2. Evidence floor. Unconditional, and deliberately so. AGENTS.md section 1
-    //    forbids promoting a [LEAD] without a direct human capture and requires
-    //    failing closed on unverified hosts; a server flag is the server
-    //    asserting that a feature exists, which is a different claim from
-    //    showing us its contract, and the two cannot stand in for each other.
+    // 2. Evidence floor, unconditional: a server flag asserts a feature exists, which
+    //    is not the same claim as showing us its contract, and one cannot stand in for
+    //    the other (AGENTS.md 1).
     if (!meetsFloor(def->evidence, hosts::Evidence::Captured)) {
         return {GateStatus::EvidenceBlocked, gate,
                 QString::fromStdString(std::format(
@@ -598,9 +564,8 @@ GateVerdict GateResolver::evaluate(const FeatureGate gate) const {
                         def->title, evidenceGrade(def->evidence)))};
     }
 
-    // 3. Tier. Checked before the flags, because a staging-only surface has no
-    //    production flag map to be satisfied by -- reporting "flag absent" would
-    //    be true and useless.
+    // 3. Tier, before the flags: a staging-only surface has no production flag map to
+    //    satisfy, and "flag absent" would be true and useless.
     const int activeTier = static_cast<int>(tier_.activeTier());
     if (activeTier < static_cast<int>(def->minTier)) {
         return {GateStatus::ServerGated, gate,
@@ -610,10 +575,9 @@ GateVerdict GateResolver::evaluate(const FeatureGate gate) const {
                         def->title, tierName(def->minTier), tierName(tier_.activeTier())))};
     }
 
-    // 4. Server flags. Every named flag must be present and not explicitly
-    //    false -- AND, not OR. Distinguishing "absent" from "explicitly false"
-    //    matters: one is an account that lacks the feature, the other is a
-    //    feature the server switched off for this account.
+    // 4. Server flags, AND not OR. "Absent" and "explicitly false" are different
+    //    sentences: one is an account without the feature, the other a feature the
+    //    server switched off.
     const std::vector<std::string_view> required = splitFlagList(def->serverFlags);
     for (const std::string_view flag : required) {
         if (caps_.hasFlag(flag)) {
@@ -637,17 +601,9 @@ GateVerdict GateResolver::evaluate(const FeatureGate gate) const {
     //    to remember.
     const auto index = static_cast<std::size_t>(gate);
     if (index >= locallyEnabled_.size() || !locallyEnabled_[index]) {
-        // Wording matters here, and it was wrong before this round. It used to
-        // read "switched off in this build ... One deliberate switch away", which
-        // describes a toggle somebody forgot to flip. That is a different claim
-        // from the truth, and for a surface this build DOES ship -- the Library,
-        // plainly -- it is simply false.
-        //
-        // What the switch actually encodes, now that `SunoBridge` sets it, is
-        // whether THIS BUILD HAS AN IMPLEMENTATION for the surface. The bridge
-        // enables the gates whose call sites exist; everything else is a
-        // catalogued capability with no code behind it. So the honest sentence
-        // is about missing code, not about a pending toggle.
+        // The switch encodes whether THIS BUILD has an implementation (SunoBridge
+        // enables the gates whose call sites exist), so the honest sentence is about
+        // missing code, never about a toggle somebody forgot to flip.
         return {GateStatus::LocallyDisabled, gate,
                 QString::fromStdString(
                         std::format("Suno offers this and the evidence supports it, but this "

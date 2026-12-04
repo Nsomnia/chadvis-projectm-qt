@@ -1,12 +1,5 @@
-/**
- * @file PlaylistPanel.qml
- * @brief Playlist display for accordion panel
- *
- * Single-responsibility: Playlist list view in accordion context
- * Features: drag-drop, context menu, file dialog, repeat mode
- *
- * @version 1.1.0
- */
+// Playlist list for the accordion: drag-drop, context menu, file dialog, repeat
+// mode.
 
 import QtQuick
 import QtQuick.Effects
@@ -21,34 +14,29 @@ ColumnLayout {
 
     spacing: Theme.spacingSmall
 
-    // T0075. "Clear All" used to call PlaylistBridge.clear() directly, from two
-    // places — the toolbar button and the context menu — so one click (or one
-    // right-click, no less) destroyed the whole queue with no way back. The
-    // live path already had the right shape: SettingsWindow's reset asks first.
-    // Both entries now route through requestClearAll(), and the ONLY clear()
-    // call in this panel is inside the dialog's onAccepted. Named so the
+    // T0075. Clear All used to call PlaylistBridge.clear() directly from two
+    // places — the toolbar button and the context menu — so one click destroyed
+    // the whole queue with no way back. Both entries now route through here, and
+    // the ONLY clear() call is inside the dialog's onAccepted. Named so the
     // integration test can pin "requesting clear opens a confirmation" without
     // performing the destruction.
     function requestClearAll() {
         clearConfirm.open()
     }
 
-    // QML has no QUrl.fromLocalFile(), so build a well-formed file URL
-    // manually: normalize Windows separators and percent-encode. Naive
-    // "file://" + path concatenation corrupts spaces, '#'/'?', and drive
-    // letters.
+    // QML has no QUrl.fromLocalFile(), so build a well-formed file URL by hand:
+    // normalize Windows separators and percent-encode. Naive file:// + path
+    // corrupts spaces, #/?, and drive letters.
     function localFileUrl(path) {
         const p = String(path).replace(/\\/g, "/")
-        // Windows drive paths lack the leading slash; POSIX paths already
-        // have it, so only one separator is ever appended after "file://".
+        // A Windows drive path lacks the leading slash; POSIX paths have it, so
+        // only one separator is ever appended after file://.
         return p.startsWith("/")
                ? "file://" + encodeURI(p)
                : "file:///" + encodeURI(p)
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // TOOLBAR
-    // ═══════════════════════════════════════════════════════════
+    // ── Toolbar ──
 
     RowLayout {
         Layout.fillWidth: true
@@ -108,9 +96,7 @@ ColumnLayout {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // PLAYLIST LIST WITH DROP AREA
-    // ═══════════════════════════════════════════════════════════
+    // ── Playlist list with drop area ──
 
     Rectangle {
         Layout.fillWidth: true
@@ -118,7 +104,7 @@ ColumnLayout {
         color: "transparent"
         radius: Theme.radiusSmall
 
-        // Drop area for file drag-drop
+        // File drag-drop target
         DropArea {
             id: dropArea
             anchors.fill: parent
@@ -262,10 +248,9 @@ ColumnLayout {
         }
             }
 
-            // An empty queue is the normal first-run state, and Clear All
-            // returns to it. There is no loading path: PlaylistBridge holds
-            // rows in memory and count is 0 only when the queue really is
-            // empty. Drop files anywhere above, or use Add.
+            // An empty queue is the normal first-run state and where Clear All
+            // lands. There is no loading path: the bridge holds rows in memory,
+            // so count is 0 only when the queue really is empty.
             ColumnLayout {
                 anchors.centerIn: parent
                 width: parent.width - Theme.spacingLarge * 2
@@ -291,9 +276,7 @@ ColumnLayout {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // CONTEXT MENU
-    // ═══════════════════════════════════════════════════════════
+    // ── Context menu ──
 
 Menu {
     id: contextMenu
@@ -330,9 +313,7 @@ Menu {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // FILE DIALOG (Native)
-    // ═══════════════════════════════════════════════════════════
+    // ── File dialog (native) ──
 
     Platform.FileDialog {
         id: fileDialog
@@ -349,13 +330,13 @@ Menu {
     }
 
     // T0075. The one confirmation the queue cannot come back from. Mirrors the
-    // SettingsWindow reset dialog's shape (modal, Yes/No, the consequence in
-    // plain words) so the two destructive flows read as the same product.
+    // SettingsWindow reset dialog (modal, Yes/No, consequence in plain words) so
+    // the two destructive flows read as one product.
     Dialog {
         id: clearConfirm
         // Named for the integration test, which pins that REQUESTING the clear
-        // opens this rather than performing it. Deliberately not accepted in
-        // that test: clearing would destroy a real queue, and the defect being
+        // opens this rather than performing it. The test deliberately does not
+        // accept: clearing would destroy a real queue, and the defect being
         // pinned is the missing ask, not Qt's Yes button.
         objectName: "clearConfirm"
         title: "Clear the playlist?"

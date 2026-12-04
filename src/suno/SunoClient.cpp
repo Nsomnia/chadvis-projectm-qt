@@ -65,23 +65,15 @@ QString untrackedBodyMessage() {
             "issue it, or its body has already been read");
 }
 
-/// Accept-or-explain for a token we are about to install as a live bearer.
-/// Returns an empty string when the token may be used, otherwise a
-/// secret-free reason naming the clause that failed -- the same shape as
-/// ClerkAuthClient's `noClerkCookieReason`, for the same reason: a user who
-/// pastes a credential has to be told what was wrong with it.
+/// Accept-or-explain for a token about to be installed as a live bearer: empty
+/// when usable, else a secret-free reason naming the failed clause (the shape of
+/// ClerkAuthClient's `noClerkCookieReason`).
 ///
-/// No grace window, matching the `graceSecs=0` these sites used before (or, for
-/// setToken, not having an expiry check at all): only an already-elapsed or
-/// uncheckable token is refused. A token one second short of expiry still passes
-/// and scheduleProactiveRefresh() re-arms for it immediately. Only Clerk's
-/// bearer exchange uses kDefaultExpiryGraceSecs, because there we can ask for a
-/// better token instead of keeping this one.
-///
-/// Two properties make this safe to log verbatim. `source` is always a literal
-/// chosen at the call site, never anything derived from the credential, and no
-/// branch interpolates `jwt` -- so the returned text is entirely composed of
-/// this file's own string literals and cannot carry a token or cookie.
+/// No grace window: only an already-elapsed or uncheckable token is refused, so a
+/// token one second from expiry still passes and scheduleProactiveRefresh()
+/// re-arms. Only Clerk's exchange uses kDefaultExpiryGraceSecs, since there a
+/// better token can be requested. Safe to log verbatim: `source` is a call-site
+/// literal and no branch interpolates `jwt`.
 [[nodiscard]] QString unusableBearerReason(const QString& source, const QString& jwt) {
     const auto claims = auth::JwtUtils::claims(jwt);
     if (!claims) {
@@ -152,18 +144,14 @@ CredentialStoreWorker::Outcome runCredentialStoreRequest(CredentialStoreWorker::
                      request.legacyWasCookie ? "cookie" : "token");
         } else {
             outcome.legacyMigrationFailed = true;
-            // Not "keeping legacy TOML values in place" any more, and the
-            // difference is a security property rather than wording.
             // ConfigParsers no longer expands `suno.token`/`suno.cookie` into the
-            // serializer at all, so Config::save() physically cannot write a raw
-            // `__client=…` cookie to disk. The consequence is that because
-            // serialize() rebuilds the whole document, the FIRST save after a
-            // failed migration *deletes* the legacy secret from config.toml. The
-            // credential survives in memory for this session only, and the user
-            // has to paste it again after a restart. That is the correct
-            // trade -- a one-year refresh cookie in a 0644 file is the thing
-            // worth preventing -- but it has to be said out loud, or the user
-            // finds themselves signed out with no explanation.
+            // serializer, so Config::save() cannot write a raw `__client=…` cookie.
+            // Because serialize() rebuilds the document, the FIRST save after a
+            // failed migration DELETES the legacy secret from config.toml: the
+            // credential lives in memory for this session and must be pasted again
+            // after a restart. The right trade — a one-year refresh cookie in a 0644
+            // file is worth preventing — but it must be said, or the user is signed
+            // out with no explanation.
             LOG_ERROR("SunoClient: credential migration to keychain failed ({}) - the "
                       "credential stays in memory for this session only and will NOT "
                       "survive a restart; re-paste it once the keychain is available",
@@ -244,16 +232,11 @@ CredentialStoreWorker::~CredentialStoreWorker() {
         return;
     }
 
-    // A Security.framework call cannot be force-cancelled safely. The GUI can
-    // remain responsive while it runs, so we ask for interruption and quit,
-    // then join before any captured state can disappear.
-    //
-    // The join is a REQUEST, not a guarantee: wait() can fail, and the previous
-    // comment here overstated that. We do not force it (a Security.framework
-    // call mid-flight must not be abandoned). Instead shuttingDown_ is raised
-    // first, and every queued lambda carries a shared_ptr copy of the flag, so
-    // a lambda that does outlive this object observes the flag through its own
-    // copy and returns without touching freed members (T0032).
+    // A Security.framework call cannot be force-cancelled safely, so this asks for
+    // interruption, quits, then joins. The join is a request, not a guarantee:
+    // wait() can fail and is never forced. shuttingDown_ is raised first and every
+    // queued lambda holds a shared_ptr copy of it, so an outliving lambda observes
+    // the flag and returns without touching freed members (T0032).
     shuttingDown_->store(true, std::memory_order_release);
     workerThread_->requestInterruption();
     workerThread_->quit();
@@ -535,15 +518,12 @@ void SunoClient::applyRestoreResult(RestoreMode mode, CredentialStoreWorker::Out
         }
         switch (classification.shape) {
             case auth::StoredCredentialShape::BearerToken:
-                // A bare JWT is the one credential we can use with no Clerk round
-                // trip, so this is the only restore path with nothing downstream to
-                // catch a bad token: the gate below is the whole validation. The old
-                // code accepted whatever decoded, then persisted it as suno/bearer,
-                // set ActiveValid and armed no refresh timer -- i.e. a token with no
-                // "exp" was used until the server 401'd. Refusal is shaped exactly
-                // like the Unsupported case below (same recovery, same reason log,
-                // same fall-through), so a bad paste leaves the stored value in place
-                // for the user to fix.
+                // A bare JWT is the only credential usable with no Clerk round trip,
+                // so nothing downstream catches a bad one: the gate below is the
+                // whole validation. The old code accepted whatever decoded, persisted
+                // it as suno/bearer and armed no refresh timer, so an exp-less token
+                // was used until a 401. Refusal matches the Unsupported case (same
+                // recovery, log and fall-through), leaving the stored value to fix.
                 rejectedBearerReason = unusableBearerReason(QStringLiteral("stored bearer"), value);
                 if (!rejectedBearerReason.isEmpty()) {
                     if (!credentialChanged) {
@@ -612,13 +592,10 @@ void SunoClient::applyRestoreResult(RestoreMode mode, CredentialStoreWorker::Out
     if (!storedCookieChanged && result.bearer.has_value()) {
         const QString jwt = auth::normalizeCookieHeader(*result.bearer);
         // Rejecting an unusable cached bearer and falling through is deliberate:
-        // the cookie branch below still gets its chance, and otherwise the "no
-        // active credential" reporting at the end of this function owns the
-        // outcome -- exactly as it already did for an *expired* cached bearer,
-        // which this gate also covers. The old test was isExpired(graceSecs=0),
-        // which answers "false" for a token carrying no "exp" at all, so the
-        // unusable case was applied, marked ActiveValid, and left
-        // scheduleProactiveRefresh() with no timer to arm.
+        // the cookie branch still gets its chance, and otherwise the "no active
+        // credential" reporting later owns the outcome. The old isExpired(graceSecs=0)
+        // test answered false for a token with no "exp", so an unusable token was
+        // marked ActiveValid with no timer to arm.
         const QString reason = unusableBearerReason(QStringLiteral("stored bearer"), jwt);
         if (reason.isEmpty()) {
             if (storedCookieCleared) {
@@ -725,12 +702,9 @@ void SunoClient::setCookie(const std::string& cookie) {
 
 void SunoClient::setToken(const std::string& token) {
     const QString jwt = auth::normalizeCookieHeader(QString::fromStdString(token));
-    // Decodable is necessary, not sufficient. The old gate asked only whether
-    // the payload parsed as base64url JSON, so the literal string "aaa.bbb.ccc"
-    // and any exp-less token counted as credentials -- the second half is the
-    // fail-open JwtUtils::expiryEpochSecs() made possible. Refusing here, before
-    // any state is touched, keeps a rejected paste a true no-op exactly as the
-    // malformed-input rejection did.
+    // Decodable is necessary, not sufficient: the old gate accepted any base64url
+    // JSON, so "aaa.bbb.ccc" and every exp-less token counted as a credential.
+    // Refusing before any state is touched keeps a rejected paste a true no-op.
     const QString reason = unusableBearerReason(QStringLiteral("pasted token"), jwt);
     if (!reason.isEmpty()) {
         LOG_WARN("SunoClient: rejected token input: {}", reason.toStdString());
@@ -848,13 +822,10 @@ void SunoClient::armBodyReader(QNetworkReply* reply) {
         return;
     }
 
-    // JsonApi, and hardcoded rather than passed in. Every reply tracked here was
-    // built by enqueueAuthenticatedRequest(), whose request already carries
-    // http::RequestClass::JsonApi's transfer timeout via StudioApiHeaders::apply
-    // (auth/AuthHeaders.cpp:17). Naming the class in one place is what keeps the
-    // timeout and the byte cap from being two numbers that can disagree -- the
-    // timeout would be 60 s for an Upload and the cap 1 MiB rather than 16, and a
-    // caller that guessed wrong would get a cap the request policy never agreed to.
+    // JsonApi, hardcoded rather than passed in: every tracked reply came from
+    // enqueueAuthenticatedRequest(), whose request already carries that class's
+    // transfer timeout (StudioApiHeaders::apply). One place keeps the timeout and
+    // byte cap from disagreeing — an Upload guess would mean 60 s and a 1 MiB cap.
     auto reader = http::makeBodyReader(http::RequestClass::JsonApi,
                                        http::maxResponseBytes(http::RequestClass::JsonApi));
     if (!reader) {
@@ -869,12 +840,10 @@ void SunoClient::armBodyReader(QNetworkReply* reply) {
     }
     bodyReaders_.insert(reply, std::move(*reader));
 
-    // Pumped from readyRead, not from finished(). This is the whole point: a read
-    // that happens after the transfer has completed bounds what we RETAIN, but Qt
-    // has already buffered the body, so a hostile origin can keep sending
-    // indefinitely. Pumping as bytes arrive is what actually stops them -- the
-    // one-byte overrun is detected on the read that crosses it and the reply is
-    // aborted there and then.
+    // Pumped from readyRead, not finished(): a read after completion bounds what we
+    // RETAIN while Qt has already buffered the body, so a hostile origin keeps
+    // sending. Pumping as bytes arrive stops them — the overrun is detected on the
+    // read that crosses it and the reply aborts there.
     connect(reply, &QIODevice::readyRead, this, [this, reply]() { pumpTrackedBody(reply); });
 }
 
@@ -905,20 +874,16 @@ void SunoClient::pruneCarriedFailures() {
 }
 
 void SunoClient::removeTrackedReply(QNetworkReply* reply) {
-    // Order matters and is the reason this is one function. The buffered body --
-    // up to 16 MiB per reply -- is released here, before the reply is dropped;
-    // the sticky PolicyFailure is copied out first, because the reader holding it
-    // is what is being destroyed. Without the copy the single most useful
-    // diagnostic dies with the buffer, and the reply that was aborted precisely
-    // so the user could be told why now reports only a cancelled operation.
+    // Order matters, which is why this is one function: the buffered body (up to
+    // 16 MiB) is released before the reply is dropped, so the sticky PolicyFailure
+    // is copied out first. Without the copy the one useful diagnostic dies with the
+    // buffer and an aborted reply reports only a cancelled operation.
     if (const auto it = bodyReaders_.find(reply); it != bodyReaders_.end()) {
         if (const auto failure = it->failure(); failure) {
-            // Insert-if-absent, never overwrite. The absent case is the normal one:
-            // the reader's failure has not been asked about yet. The present case is
-            // the ordering recorded at length in SunoClient.hpp's
-            // CarriedBodyFailure -- the handler already ran, already got this
-            // sentence from the reader, and its untrack scope guard has now fired.
-            // Writing here regardless is what reported the same breach twice.
+            // Insert-if-absent, never overwrite. Absent is the normal case (the
+            // failure was never asked about); present is the CarriedBodyFailure
+            // ordering, where the handler already got this sentence and its untrack
+            // guard has fired. Writing regardless reported the breach twice.
             if (!bodyFailures_.contains(reply)) {
                 bodyFailures_.insert(reply, CarriedBodyFailure{*failure, false});
             }
@@ -1054,14 +1019,11 @@ void SunoClient::onClerkAuthFailedInternal(const QString& reason, auth::AuthFail
     if (authExchangeEpoch_ == 0 || authExchangeEpoch_ != requestEpoch_) {
         return;
     }
-    // Tokens failed with a protocol or shape error: one fallback to touch,
-    // which is a different route to the same bearer and was the client's
-    // mint route before tokens. The epoch, the in-flight flag, and the
-    // pending work all stay live — this is one logical exchange, not a
-    // second one — and the user hears nothing unless touch fails too.
-    // Rejected credentials and missing sessions do NOT fall back: touch
-    // would fail with the same cookies, and a second request buys nothing
-    // but a slower no.
+    // Tokens failed with a protocol or shape error: one fallback to touch, a
+    // different route to the same bearer. Epoch, in-flight flag and pending work
+    // stay live — one logical exchange, not two — and the user hears nothing unless
+    // touch fails too. Rejected credentials and missing sessions do NOT fall back:
+    // touch would fail on the same cookies.
     if (tokensExchangeInFlight_ && !touchFallbackAttempted_ &&
         (kind == auth::AuthFailureKind::ProtocolMismatch ||
          kind == auth::AuthFailureKind::MalformedResponse) &&
@@ -1142,13 +1104,11 @@ void SunoClient::requestContentKey(const std::string& clipId,
     body["content_params"] = contentParams;
     const QByteArray payload = QJsonDocument(body).toJson(QJsonDocument::Compact);
 
-    // The bearer is the token the request carries, and the server wraps the
-    // key under its digest. It is captured at send time because by the time the
-    // reply arrives the token may have been refreshed -- which is also why the
-    // reply handler falls back to the CURRENT token: a 401 retry re-sends the
-    // request under a new bearer, and the wrap follows whatever the server
-    // actually received. The GCM tag decides which candidate is right, so
-    // trying more than one is a verification, never a guess.
+    // The server wraps the key under the digest of the token the request carried,
+    // captured at send time because the token may refresh before the reply. Hence
+    // the handler's fallback to the CURRENT token: a 401 retry re-sends under a new
+    // bearer and the wrap follows what the server received. The GCM tag decides
+    // which candidate is right, so trying two is verification, not a guess.
     const QByteArray bearer = token().toUtf8();
 
     enqueueAuthenticatedRequest(qstr(vc::suno::endpoints::MANGO_RIGHTS), "POST", payload,
@@ -1316,12 +1276,10 @@ void SunoClient::handleReplyFinished(QNetworkReply* reply, PendingRequest&& pend
         return;
     }
     const bool tracked = isTrackedReply(reply);
-    // One untrack for every exit below, and deliberately at scope exit rather than
-    // at the top of the function: the callback has to be able to call
-    // readTrackedBody() while the reader still exists. Untracking first would mean
-    // every successful reply was read after its buffer had already been released,
-    // which returns the untracked-body error instead of the body -- the mirror
-    // image of the empty-readAll() hazard, and just as silent.
+    // One untrack for every exit, at scope exit rather than the top: the callback
+    // must be able to call readTrackedBody() while the reader exists. Untracking
+    // first returns the untracked-body error instead of the body — the mirror of
+    // the empty-readAll() hazard, and just as silent.
     const auto untrack = qScopeGuard([this, reply]() { removeTrackedReply(reply); });
     if (!tracked || pending.epoch != requestEpoch_ || authState_ != auth::AuthState::ActiveValid) {
         reply->deleteLater();
@@ -1401,18 +1359,13 @@ std::expected<QByteArray, QString> SunoClient::readTrackedBody(QNetworkReply* re
         return std::unexpected(untrackedBodyMessage());
     }
 
-    // Take the carried breach for THIS reply, if there is one, before deciding.
-    //
-    // `bodyFailures_` is keyed on a raw `QNetworkReply*`, so an entry nobody
-    // consumes outlives the reply it names -- and a later reply allocated at the
-    // same address would inherit a breach that never happened to it. Consuming it
-    // here rather than only in the untracked branch means the entry cannot survive
-    // a read of its own reply under ANY ordering of `finished` delivery and the
-    // untrack scope guard.
-    //
-    // A `delivered` entry is dropped WITHOUT being reported: that is the
-    // "reported once" half of the contract, and it is why the flag exists at all
-    // (see CarriedBodyFailure for the observed ordering that requires it).
+    // Take the carried breach for THIS reply first, if any: `bodyFailures_` is
+    // keyed on a raw pointer, so an unconsumed entry outlives the reply it names and
+    // a later reply at the same address would inherit a breach that never happened
+    // to it. Consuming here as well as in the untracked branch means no entry
+    // survives a read of its own reply under any `finished`/guard ordering. A
+    // `delivered` entry is dropped unreported — the "reported once" half of the
+    // contract (see CarriedBodyFailure).
     std::optional<http::PolicyFailure> carried;
     if (const auto it = bodyFailures_.find(reply); it != bodyFailures_.end()) {
         if (!it->delivered) {
@@ -1465,12 +1418,10 @@ void SunoClient::handleJsonReply(QNetworkReply* reply,
     if (!reply) {
         return;
     }
-    // The body is read BEFORE the transport error is consulted, and that ordering
-    // is the reason a user learns anything. A body that breached its cap was
-    // aborted from readyRead, so reply->error() is OperationCanceledError by now
-    // and errorString() says "Operation canceled" -- true, and useless. The
-    // sticky PolicyFailure carried out of the reader names the limit instead, so
-    // it has to be asked for first.
+    // The body is read BEFORE the transport error, which is why a user learns
+    // anything: an over-cap body was aborted from readyRead, so error() is already
+    // OperationCanceledError and errorString() says "Operation canceled" — true and
+    // useless. The carried PolicyFailure names the limit, but must be asked first.
     auto body = readTrackedBody(reply);
     if (!body) {
         LOG_ERROR("SunoClient: {}", body.error().toStdString());
@@ -1478,12 +1429,11 @@ void SunoClient::handleJsonReply(QNetworkReply* reply,
         reply->deleteLater();
         return;
     }
-    // A 429/430/5xx never becomes an object here, even one with a perfectly
-    // valid JSON body, and it is checked BEFORE the transport error because Qt
-    // maps those statuses onto one: taking that branch first reported "Network
-    // error ... on /path" for a body the caller had already classified.
-    // handleReplyFinished emitted the quota/unavailable sentence, so this
-    // refusal is deliberately silent.
+    // A 429/430/5xx never becomes an object here, even with valid JSON, and is
+    // checked BEFORE the transport error because Qt maps those onto one: that
+    // branch reported "Network error ... on /path" for an already-classified body.
+    // handleReplyFinished already emitted the quota/unavailable sentence, so this
+    // refusal is silent.
     if (isTransientHttpFailure(
                 reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt())) {
         reply->deleteLater();
@@ -1584,12 +1534,11 @@ void SunoClient::onLibraryReply(QNetworkReply* reply) {
         auto page = ClipParser::parseFeedEnvelope(doc.object());
         if (!page) {
             LOG_ERROR("SunoClient: feed envelope parse failed: {}", page.error().toStdString());
-            // T0167: this used to emit an EMPTY SUCCESS. nextCursor_ and
-            // hasMore_ kept the previous page's values, so the manager saw a
-            // clean (if empty) page, kept hasMorePages_ true from stale state,
-            // and re-requested the SAME cursor 1.1s later -- a parse failure
-            // became an endless retry loop narrated as "more available". The
-            // failure now travels its own channel and the manager stops paging.
+            // T0167: this used to emit an EMPTY SUCCESS. nextCursor_/hasMore_ kept
+            // the previous page's values, so the manager saw a clean empty page, kept
+            // hasMorePages_ from stale state and re-requested the SAME cursor 1.1 s
+            // later — a parse failure as an endless "more available" loop. The
+            // failure now travels its own channel and paging stops.
             libraryPageFailed.emitSignal(
                 "Library page could not be read: " + page.error().toStdString());
             return;

@@ -16,11 +16,9 @@
 
 namespace vc::suno::auth {
 
-// ---------------------------------------------------------------------------
-// Pure policy. No platform headers, no I/O: every function here is callable on
-// a machine that has neither a keychain nor a Secret Service, which is the only
-// way the selection rule can be tested rather than asserted.
-// ---------------------------------------------------------------------------
+// ── Pure policy ──
+// No platform headers, no I/O: callable on a machine with neither keychain nor
+// Secret Service, which is the only way the selection rule is tested not asserted.
 
 SecretServiceVerdict classifySecretService(const SecretServiceProbe& probe) noexcept {
     // Order is the order in which each fact is discovered on the wire, so the
@@ -153,12 +151,11 @@ QString describeEncodeDefect(SecretEncodeDefect defect, const QString& secret) {
 }
 
 std::expected<QByteArray, SecretEncodeDefect> encodeSecret(const QString& secret) {
-    // Measured on Qt 6.11.1: QString::toUtf8() silently DROPS an unpaired
-    // surrogate rather than substituting U+FFFD. A 4-char string
-    // (U+D800 "abc") encodes to the 3 bytes "abc", so a store()/load() pair
-    // would round-trip to a credential that differs from the one the caller
-    // handed us - a silent substitution of a one-year bearer secret. Detect it
-    // here, where the refusal is reportable, rather than after it is on disk.
+    // Measured on Qt 6.11.1: toUtf8() silently DROPS an unpaired surrogate instead
+    // of substituting U+FFFD, so 4 chars (U+D800 "abc") encode to 3 bytes and a
+    // store()/load() pair would round-trip a DIFFERENT credential — a silent
+    // substitution of a one-year bearer secret. Refuse here, where it is
+    // reportable, not after it is on disk.
     for (qsizetype i = 0; i < secret.size(); ++i) {
         const char16_t unit = secret.at(i).unicode();
         if (unit >= 0xD800 && unit <= 0xDBFF) {
@@ -256,13 +253,9 @@ QString sanitizedFileName(const QString& nsKey) {
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// File backend - plaintext with 0600 permissions, atomic replace on write.
-//
-// NOT A FALLBACK. Reachable only via CredentialStore::Backend::File, which is
-// an explicit opt-in (tests, and CHADVIS_NO_KEYCHAIN=ON builds). The dispatch
-// below never selects it on its own.
-// ---------------------------------------------------------------------------
+// ── File backend - plaintext 0600, atomic replace on write ──
+// NOT A FALLBACK: only CredentialStore::Backend::File reaches it (tests,
+// CHADVIS_NO_KEYCHAIN=ON). The dispatch below never selects it on its own.
 
 class FileBackend final : public CredentialStore::ISecretBackend {
 public:
@@ -280,16 +273,12 @@ public:
                                              .arg(file.errorString())
                                              .toStdString());
         }
-        // 0600 BEFORE the secret is written and BEFORE commit(): QSaveFile's
-        // commit is an atomic rename, and a rename carries the temp file's
-        // inode - and with it the permission bits - into the final name. The
-        // old ordering (chmod after commit) left the committed secret
-        // world-readable for the whole rename-to-chmod window under umask
-        // 022, and the temp file was 0644 the entire time it held the secret.
-        // Failing to lock the temp file down is fatal, not tolerated: a
-        // plaintext backend that cannot promise owner-only must refuse to
-        // store rather than write at 0644. QSaveFile's destructor discards the
-        // temp file on this early return.
+        // 0600 BEFORE writing and BEFORE commit(): commit is an atomic rename that
+        // carries the temp inode and its permission bits into the final name. The
+        // old chmod-after-commit ordering left the secret world-readable for the
+        // whole window under umask 022. Failing to lock it down is fatal: a
+        // plaintext backend that cannot promise owner-only refuses to store.
+        // QSaveFile's destructor discards the temp file on this early return.
         if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
             return Result<void>::err(
                     QStringLiteral("Cannot restrict secret file permissions before writing: %1")
@@ -438,16 +427,13 @@ public:
         if (!account || !service)
             return Result<QString>::err(std::string("Failed to allocate keychain strings"));
 
-        // The LOGIN keychain, not the data-protection one. `kSecUseDataProtection
-        // Keychain` requires an application-identifier entitlement, which an
-        // ad-hoc signed bundle cannot have; every store failed with
-        // errSecMissingEntitlement (-34018) and the warning said "keychain store
-        // failed", so no imported session ever survived a restart. This project
-        // has no Developer ID and will not get one (T0039), so the legacy
-        // keychain is the only one that can work here. Reads happen on the
-        // credential-restore worker, never the GUI thread, so a first-read
-        // prompt cannot block startup -- and a denied read is still a failure,
-        // never a plaintext fallback.
+        // The LOGIN keychain, not data-protection: kSecUseDataProtectionKeychain
+        // needs an application-identifier entitlement an ad-hoc signed bundle
+        // cannot have, so every store failed with errSecMissingEntitlement
+        // (-34018) and no imported session survived a restart. No Developer ID
+        // here and none coming (T0039). Reads run on the credential-restore
+        // worker, so a first-read prompt cannot block startup; a denied read is a
+        // failure, never a plaintext fallback.
         const void* keys[] = {kSecClass,
                               kSecAttrService,
                               kSecAttrAccount,
@@ -553,11 +539,9 @@ SecretStoreInputs probeBuildInputs() {
     return inputs;
 }
 
-/// Fulfils ISecretBackend by refusing, so that an unavailable store is an
-/// ordinary failed Result rather than a null dereference or - far worse - a
-/// silent drop into the plaintext file. The reason is carried so the user sees
-/// WHICH condition applies; every message is written to be actionable and none
-/// contains a secret.
+/// Fulfils ISecretBackend by refusing, so an unavailable store is an ordinary
+/// failed Result rather than a null dereference or a silent drop into the
+/// plaintext file. The reason is carried so the user sees which condition applies.
 class RefusingBackend final : public CredentialStore::ISecretBackend {
 public:
     explicit RefusingBackend(UnavailableReason reason) : reason_(reason) {}
@@ -618,11 +602,9 @@ std::unique_ptr<CredentialStore::ISecretBackend> makeDefaultBackend(const QStrin
 
 namespace detail {
 
-/// Live availability of the freedesktop Secret Service, in the pure struct the
-/// policy consumes. Defined here (not in the Linux backend TU) so that
-/// CredentialStore.cpp stays free of QtDBus while still being the only place
-/// that assembles SecretStoreInputs - and so that the D-Bus probe has exactly
-/// one caller to keep honest.
+/// Live Secret Service availability in the struct the policy consumes. Defined
+/// here, not in the Linux TU, so this file stays free of QtDBus while remaining
+/// the only assembler of SecretStoreInputs — one caller to keep honest.
 SecretServiceProbe probeSecretService() {
 #ifdef CHADVIS_HAS_SECRET_SERVICE
     return probeSecretServiceOverDBus();

@@ -1,10 +1,22 @@
 # Suno API Canonical Endpoint Inventory
 
-**Status:** Canonical API-spec master, consolidated 2026-09-24; non-contractual
-material extracted 2026-09-26; 2026-08-25 `auth.suno.com` export folded in
-2026-09-28; contradictions and staleness corrected 2026-10-05
-**Current evidence baseline:** the 2026-09-24 Burp export reviewed on 2026-09-24, reconciled with the 2026-08-25 Burp corpus — including the 13-item `auth.suno.com` export folded in on 2026-09-28 — the 2026-09-22 sanitized OAuth recon, the 2026-09-23 browser HAR, the 2026-09-28/30 sanitized recon where it directly captured a request or response (section 1.2, item 5), the **2026-11-05/06 signed-in full-API HAR** (section 4.10) which is the current top of the ladder for the Studio mutation set, the upload/stem/persona chain, and the `video_gen` image family, the **2026-11-06 persona/voice HAR** (section 4.11) which closes voice verification, the Listen-for-Credits family, and the cover-art image id space, and the **2026-11-26 mobile-app HAR** (section 4.13) which is the only app-shaped corpus: the Apple App Attest generation gate, lyrics generation, the queue/autoplay seed, `clips/clip_roots`, playlist sync tokens, and the whole `visual/*` family with a 200 body for `visual/models`
-**Scope:** Suno web authentication, Studio API, library/feed, generation, media processing, account surfaces, social surfaces, and capture-backed contracts
+**Status:** canonical API-spec master; consolidated 2026-09-24, last corrected 2026-10-05
+**Scope:** Suno web auth, Studio API, library/feed, generation, media processing,
+account and social surfaces, capture-backed contracts
+
+**Evidence baseline** (full ranking in §1.2):
+
+- 2026-09-24 Burp export + 2026-08-25 Burp corpus, including the 13-item
+  `auth.suno.com` export.
+- 2026-09-22 sanitized OAuth recon, 2026-09-23 browser HAR, 2026-09-28/30
+  sanitized recon.
+- **2026-11-05/06 signed-in full-API HAR** (§4.10) — top of the ladder for the
+  Studio mutation set, upload→stem→persona, and the `video_gen` image family.
+- **2026-11-06 persona/voice HAR** (§4.11) — voice verification,
+  Listen-for-Credits, cover-art image ids.
+- **2026-11-26 mobile-app HAR** (§4.13) — the only app-shaped corpus: App
+  Attest generation gate, lyrics generation, `queue/start`, `clips/clip_roots`,
+  playlist sync tokens, `visual/*` (with a 200 body for `visual/models`).
 
 > **Unofficial and reverse-engineered.** Suno does not publish this API as a
 > supported public API. This inventory records behavior observed from the
@@ -23,29 +35,17 @@ material extracted 2026-09-26; 2026-08-25 `auth.suno.com` export folded in
 
 ## Document map
 
-This file owns evidence labels, precedence, hosts, request/response
-conventions, the captured route catalog, capture-backed contracts, status/limit
-semantics, and runtime notes. It also owns **capture methodology** — the probe
-verdict vocabulary and the server-manufactured error shapes that must not be
-read as wire format ([§1.5](#15-capture-methodology--probe-verdicts-and-three-shapes-the-server-manufactures)) —
-and the record of surfaces that are **known and deliberately excluded**
-([§5.10](#510-known-surfaces-that-are-deliberately-excluded)), so that absence is
-never misread as an oversight. Within authentication it also owns the
-**captured credential shapes** ([§3.3](#33-captured-clerk-credential-shapes--t1))
-and the **captured Clerk instance and captcha configuration**
-([§3.4](#34-captured-clerk-instance-and-captcha-configuration--t1)) — that is
-where the token hierarchy, cookie attributes, enabled sign-in strategies, and
-the two-captcha-systems split live.
-[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) owns
-every `[LEAD]`/`[VERIFY]` observation.
-[`THIRD-PARTY-IMPLEMENTATIONS.md`](THIRD-PARTY-IMPLEMENTATIONS.md) owns the
-register of other clients' API material — what each source claims, what it may
-and may not settle, and the hosts it names that are deliberately **not**
-allowlist candidates.
-[`OAUTH_REDIRECT_ANALYSIS.md`](OAUTH_REDIRECT_ANALYSIS.md) owns the observed
-Google web request sequence, the Clerk cookie families, and the binding
-native-callback gate. [`raw/README.md`](raw/README.md) owns provenance, SHA-256
-hashes, artifact retention, and the maintenance rule for future captures. The
+This file owns evidence labels, precedence, hosts, request/response conventions,
+the route catalog, capture-backed contracts, status/limit semantics, runtime
+notes, capture methodology (§1.5), the deliberately-excluded surfaces (§5.10),
+and the captured credential and Clerk-instance shapes (§3.3, §3.4).
+
+Other owners: [`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) holds every
+`[LEAD]`/`[VERIFY]` observation; [`THIRD-PARTY-IMPLEMENTATIONS.md`](THIRD-PARTY-IMPLEMENTATIONS.md)
+holds other clients' claims and the hosts that are **not** allowlist candidates;
+[`OAUTH_REDIRECT_ANALYSIS.md`](OAUTH_REDIRECT_ANALYSIS.md) holds the Google web
+sequence, Clerk cookie families and the binding native-callback gate;
+[`raw/README.md`](raw/README.md) holds provenance, hashes and retention. The
 operational runbook is [`../integration/SUNO.md`](../integration/SUNO.md).
 
 ## 1. Evidence, precedence, and conflicts
@@ -58,13 +58,11 @@ operational runbook is [`../integration/SUNO.md`](../integration/SUNO.md).
 | `[LEAD]` | Found in a JS/HTML scan, raw endpoint dump, old inventory, reconstructed path, prose without a direct capture, or another client's source. An unlabeled old row is always a lead. | Research and capture planning only. |
 | `[VERIFY]` | Sources conflict, or one part of the route contract is not captured. | Do not call until a new capture resolves it. |
 
-`[LEAD]` and `[VERIFY]` rows are catalogued in
-[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md), which quotes the definitions above
-verbatim as its governing rule. Neither label may be used to justify an
-implementation. Conflicting `[VERIFY]` subjects are additionally tracked in
-[Appendix A](#appendix-a--explicit-conflict-register).
+`[LEAD]` and `[VERIFY]` rows live in [`OBSERVED-LEADS.md`](OBSERVED-LEADS.md);
+neither label can justify an implementation. Conflicting `[VERIFY]` subjects are
+tracked in [Appendix A](#appendix-a--explicit-conflict-register).
 
-Additional notation used in the catalog:
+Catalog notation:
 
 - A trailing `?` on a method, such as `GET?`, means the method came from prose
   or reconstruction rather than a direct capture.
@@ -80,62 +78,44 @@ Additional notation used in the catalog:
 
 ### 1.2 Precedence
 
-1. The 2026-09-24 Burp request/response export is strongest for every contract
-   it directly contains. Its directory is labeled `sept-09-2026`, but the XML
-   export and item timestamps are dated 2026-09-24; use the timestamps, not the
-   directory label, when dating evidence. The base64 XML is **not sanitized** and
-   stays outside the repository.
-2. The direct sanitized request capture `raw/sanitized-recon-2026-09-22.json`
-   is strongest for the **observed Google OAuth web-request sequence**. It has
-   no response status or response body, so this document assigns no status/body
-   semantics to that sequence.
-3. The 2026-08-25 Burp request/response exports and their sanitized extracts
-   govern captured feed, generation, billing, project, media-analysis, and
-   other Studio behavior not directly re-observed in the 2026-09-24 export.
-   The separate 2026-08-25 `auth.suno.com` export folded in on 2026-09-28 is
-   strongest for the captured Clerk auth contracts it directly contains —
-   bearer/refresh/handshake credential shapes, the `sign_ins` form fields, the
-   captcha-gated `verify` heartbeat, the `/v1/environment` instance facts, and
-   the two Suno-owned Google social legs with their 302 statuses. Its export
-   identity and hash are in [`raw/README.md`](raw/README.md); it captured no
-   loopback or non-`suno.com` callback.
-4. The 2026-09-23 browser HAR governs captured web/Studio traffic and the
-   progressive `media_urls` observations.
-5. The 2026-09-28/30 sanitized recon governs the contracts it **directly
-   captured** — the `/api/c/check` response body (section 5.4), the 40-entry
-   `media_urls[]` observation (section 5.3), the recovered write-request schemas
-   (section 5.9), the server-flag and gating-plane counts (section 7), and the
-   probe verdicts in section 1.5. Where it is a static bundle or route-string
-   observation it is `[LEAD]`, and where it merely read a host name out of a
-   client bundle it is `[LEAD]` even though the string looks like a contract.
-6. Corrective commit `678be76` and the current endpoint map are implementation
-   references, not evidence that can override a newer direct capture.
-7. Raw scans, decoded frontend bundles, and old topic prose supply `[LEAD]`
-   inventory only. External SDK folklore, constructed media paths, and
-   client-side flag names cannot promote a route above `[LEAD]`.
-8. **Another client's source is `[LEAD]` by definition, in both directions.**
-   A third-party implementation that reports live traffic against its own
-   account has observed *its* corpus on *its* date. That is not a capture by
-   this repository, so it cannot promote a row into this file, and it cannot
-   demote one out of it — including where our own local bytes are currently
-   unverifiable (see [`raw/README.md`](raw/README.md)). Agreement between two
-   sources is not a stronger grade; disagreement is not a weaker one. A
-   third-party claim can do exactly three things: add a `[LEAD]` capture
-   target, add an Appendix A conflict row, or be recorded as a design
-   reference. The registered sources, and what each one may and may not
-   settle, are in
-   [`THIRD-PARTY-IMPLEMENTATIONS.md`](THIRD-PARTY-IMPLEMENTATIONS.md).
-9. The **2026-11-26 mobile-app HAR** governs the **app-shaped variant** of every
-   route it contains (section 4.13). It is our own capture of the iOS client
-   (`Suno/534`, client header `iOS 1.98.0-534`) against the account owner's
-   session, so its requests and responses are `[T1]`. It is a *variant* source
-   in one specific sense and must not be read as a correction: the app still
-   uses the `/api` prefix on `studio-api-prod.suno.com` rather than
-   `suno.com/a/api`, many of its paths omit the trailing slash the web client
-   sends, and it gates generation on Apple App Attest rather than on the web
-   captcha. Both spellings answered `200` on their own capture, so neither
-   form may be normalized into the other here (section 2.2), and no constant in
-   `src/suno/SunoEndpoints.hpp` is re-spelled on this capture's authority.
+1. **2026-09-24 Burp export** — strongest for every contract it holds. The
+   directory says `sept-09-2026` but timestamps read 2026-09-24; date from
+   timestamps. The base64 XML is **not sanitized** and stays outside the repo.
+2. **`raw/sanitized-recon-2026-09-22.json`** — strongest for the Google OAuth
+   web-request sequence. Request-only: no status or body semantics.
+3. **2026-08-25 Burp exports** — govern feed, generation, billing, project and
+   media-analysis behaviour 2026-09-24 did not re-observe. Its `auth.suno.com`
+   export is strongest for the Clerk contracts: bearer/refresh/handshake shapes,
+   `sign_ins` fields, the captcha-gated `verify` heartbeat, `/v1/environment`
+   facts, and the two Suno Google legs with 302s. Hash in
+   [`raw/README.md`](raw/README.md); no loopback callback captured.
+4. **2026-09-23 browser HAR** — web/Studio traffic and the progressive
+   `media_urls` observations.
+5. **2026-09-28/30 sanitized recon** — governs only what it **directly
+   captured**: the `/api/c/check` body (§5.4), the 40-entry `media_urls[]`
+   observation (§5.3), recovered write schemas (§5.9), flag/gating counts (§7),
+   and the probe verdicts (§1.5). Bundle strings are `[LEAD]`, and a bundle-read
+   host name is `[LEAD]` even though the string looks like a contract.
+6. **Commit `678be76` and the endpoint map** are implementation references, not
+   evidence against a newer capture.
+7. **Raw scans, decoded bundles, old prose** supply `[LEAD]` inventory only.
+   SDK folklore, constructed media paths and client flags cannot promote a route
+   above `[LEAD]`.
+8. **Another client's source is `[LEAD]` in both directions.** Their live traffic
+   is *their* corpus on *their* date: it can neither promote a row into this file
+   nor demote one out of it, including where our local bytes are unverifiable
+   ([`raw/README.md`](raw/README.md)). Agreement is not a stronger grade,
+   disagreement not a weaker one. A third-party claim may only add a `[LEAD]`
+   capture target, add an Appendix A row, or be recorded as a design reference
+   ([`THIRD-PARTY-IMPLEMENTATIONS.md`](THIRD-PARTY-IMPLEMENTATIONS.md)).
+9. **2026-11-26 mobile-app HAR** — governs the **app-shaped variant** of its
+   routes (§4.13). Our own capture of the iOS client (`Suno/534`, header
+   `iOS 1.98.0-534`) on the owner's session, so `[T1]`. A variant, never a
+   correction: the app keeps the `/api` prefix on `studio-api-prod.suno.com`
+   instead of `suno.com/a/api`, omits trailing slashes, and gates generation on
+   Apple App Attest. Both spellings answered `200` in their own capture, so
+   neither is normalized into the other (§2.2) and no constant in
+   `src/suno/SunoEndpoints.hpp` is re-spelled.
 
 ### 1.3 Implementation status — a separate axis from evidence
 
@@ -156,128 +136,98 @@ Route catalog tables carry an `Implemented` column with exactly three values:
 > not become implemented by being captured. Do not read `declared-unused` as
 > "unsupported," and do not read `wired` as "verified."
 
-Reachability is a third axis, and it is **not** this column. The eleven library /
-playlist mutation routes (`set_visibility`, `update_feedback_state`,
-`toggle_remixes`, `toggle_show_remixes`, `share/link`, `playlist/set_metadata`,
-`playlist/update_clips`, the three `v2/.../tracks/*` routes, and
+Reachability is a third axis, not this column. The eleven library/playlist
+mutation routes (`set_visibility`, `update_feedback_state`, `toggle_remixes`,
+`toggle_show_remixes`, `share/link`, `playlist/set_metadata`,
+`playlist/update_clips`, the three `v2/.../tracks/*` routes,
 `v2/.../cover-image`) are sent from `SunoLibraryMutations.cpp`, so they are
-`wired`. No QML path invokes that class today, so they are also
-**runtime-unreachable** — T0011 owns that half. Recording `wired` here is not a
-claim that a user can trigger the route.
+`wired` but **runtime-unreachable** from QML today — T0011 owns that half.
+`wired` never means a user can trigger the route.
 
 `/gen/{id}/convert_wav/`, `/gen/{id}/wav_file/`, `/v1/orchestrator/chat` and
-`/v1/orchestrator/history` have constants but no row in this catalogue: they are
-`[LEAD]`, and the `[LEAD]` inventory (with their `declared-unused` status) lives
-in [`OBSERVED-LEADS.md`](OBSERVED-LEADS.md).
+`/v1/orchestrator/history` have constants but no row here: they are `[LEAD]`, and
+the `[LEAD]` inventory lives in [`OBSERVED-LEADS.md`](OBSERVED-LEADS.md).
 
-Audit method and boundaries, so the column is not over-read:
+Audit method and boundaries:
 
-- The audit surface is the constant set in `src/suno/SunoEndpoints.hpp`
-  (77 constants at the 2026-09-26 audit: 12 referenced from `src/`, 65
-  unreferenced). A reference in a comment does not count; only a use in code.
-- The three implemented Clerk host-relative routes (`GET /v1/client`,
-  `POST /v1/client/sessions/{sid}/touch`, and
-  `POST /v1/client/sessions/{sid}/tokens`) are built in
-  `src/suno/auth/ClerkAuthClient.cpp` from `ClerkAuthClient::AUTH_BASE`, because
-  Clerk constants deliberately live outside `SunoEndpoints.hpp`. A path built
-  and dispatched from a client source file is audited as `wired`. `tokens`
-  was wired 2026-10-17 as the tokens-first mint route, with `touch` as the
-  fallback for protocol/shape failures (see `TOUCH-TOKENS-SHAPES.md`).
-- `wired` on those two routes does not mean either captured variant is
-  implemented. As of the 2026-09-28 review they send **no**
-  `__clerk_api_version`/`_clerk_js_version` query keys and hardcode
-  `intent=focus` on the touch body — i.e. they implement the **2026-09-24**
-  variant, while the 2026-08-25 `auth.suno.com` export observed the
-  version-query-key variant with an empty body. Both variants are `[T1]`
-  (sections 3.1 and 5.1); the master does not choose between them.
-- Host enforcement that compares an inline literal rather than a constant — for
-  example the playback host check in `src/suno/SunoDownloader.cpp` — is not
-  visible to this column. A host row with no constant is `not-in-code` here even
-  when the host is enforced inline.
+- Audit surface: the constant set in `src/suno/SunoEndpoints.hpp` (77 at the
+  2026-09-26 audit: 12 referenced, 65 not). A comment reference does not count.
+- The three Clerk routes (`GET /v1/client`,
+  `POST /v1/client/sessions/{sid}/touch`, `.../tokens`) are built in
+  `src/suno/auth/ClerkAuthClient.cpp` from `AUTH_BASE`, since Clerk constants
+  live outside `SunoEndpoints.hpp`; a path built and dispatched from a source
+  file counts as `wired`. `tokens` was wired 2026-10-17 first, `touch` as the
+  shape/protocol fallback (`TOUCH-TOKENS-SHAPES.md`).
+- `wired` does not mean a captured variant is implemented: as of 2026-09-28 they
+  send **no** `__clerk_api_version`/`_clerk_js_version` keys and hardcode
+  `intent=focus` (the **2026-09-24** variant), while 2026-08-25 observed version
+  keys and an empty body. Both `[T1]` (§3.1, §5.1); the master picks neither.
+- Inline host enforcement against a literal (the playback host check in
+  `src/suno/SunoDownloader.cpp`) is invisible to this column.
 - Re-run the audit before trusting these values; they describe this tree on
-  2026-09-26, not the server.
+  2026-09-26.
 
 ### 1.4 Current client implementation boundary
 
-The current client has capture-backed service boundaries for same-host Clerk
-refresh, `/api/feed/v3`, account/billing reads, Explore, notifications,
-media-backed download/playback, and the three-leg `.m4a` upload transport.
-Generation submission remains intentionally disabled because the captured
-CAPTCHA token flow and durable processing contract are not implemented. The
-B-Side/Orpheus, WAV-conversion, constructed-media, and bundle-only routes remain
-disabled regardless of local UI flags. See
-[`../integration/SUNO.md`](../integration/SUNO.md) for the operational runbook.
+Capture-backed service boundaries today: same-host Clerk refresh,
+`/api/feed/v3`, account/billing reads, Explore, notifications, media-backed
+download/playback, and the three-leg `.m4a` upload transport. Generation
+submission stays disabled (no CAPTCHA token flow, no durable processing
+contract). B-Side/Orpheus, WAV conversion, constructed media and bundle-only
+routes stay disabled regardless of UI flags. Runbook:
+[`../integration/SUNO.md`](../integration/SUNO.md).
 
-**The 2026-11-26 app capture adds the other half of the generation gate, and it
-does not lift it.** The mobile client submits on `POST /api/generate/v2` with
-Apple App Attest assertion headers (`Suno-AppAttest-Platform/-Assertion/-Nonce/
--Key-Id`) against a nonce from `POST /api/device_attestation/nonce` (section
-5.16). Attestation is hardware-backed and registered with Apple against that
-app's bundle id, so a desktop client cannot produce an assertion at all. That is
-a **closing** fact, not an unblock: it explains why "the phone can generate and
-this client cannot" is not a missing header, and it must never be worked around.
-The web route's gate is still the `/c/check` captcha decision, and neither
-route's gate lifts the other's.
+**The 2026-11-26 app capture closes the generation gate, it does not open it.**
+The mobile client submits `POST /api/generate/v2` with Apple App Attest headers
+(`Suno-AppAttest-Platform/-Assertion/-Nonce/-Key-Id`) against a nonce from
+`POST /api/device_attestation/nonce` (§5.16). Attestation is hardware-backed and
+registered against that app's bundle id, so a desktop client cannot produce an
+assertion at all. Never work around it. The web gate remains the `/c/check`
+captcha decision; neither gate lifts the other.
 
 **The media boundary is a decrypt step, not a refusal.** Until 2026-10-22 the
-client selected only `content_type == "mp3"` on the `audiopipe.suno.ai`
-streaming origin, while the captured corpora held `m4a-opus` on the CloudFront
-progressive origin in **40 of 40** entries (section 5.3) and the client's own
-synced library held **2140 of 2140** entries in that same shape. The filter
-therefore rejected everything the repository had observed, and the honest
-description of that was "the client requires mp3" -- which cannot also be "mp3
-is the normal case". Two captures of two accounts disagree about the default
-form (section 1.2, the 2026-09-24 `mp3`/`webm-opus` corpus), so both forms are
-real and neither is the answer on its own.
+client selected only `content_type == "mp3"` from `audiopipe.suno.ai`, while the
+corpora held `m4a-opus` on the CloudFront progressive origin in **40 of 40**
+entries (§5.3) and the synced library held **2140 of 2140** in that shape — the
+filter rejected everything ever observed. Two accounts disagree on the default
+form (§5.3), so both forms are real and neither is the answer alone.
 
-The 2026-10-22 capture closed the question in a direction no wider filter would
-have: the observed progressive body is **encrypted**. The `encoding` field
-marks it, a content-rights call returns the key, and the body decrypts to a
-plain `audio/mp4` file (section 4.9, section 5.3). The client-side work is
-therefore a **license-and-decrypt step**, not a change of predicate.
+The 2026-10-22 capture settled it: the progressive body is **encrypted**, the
+`encoding` field marks it, a content-rights call returns the key, and the body
+decrypts to plain `audio/mp4` (§4.9, §5.3). The work is a license-and-decrypt
+step, not a wider predicate.
 
-**What is no longer a rule.** "Widening the accepted set requires capture
-evidence" is withdrawn as a *blocker*: a media form may be implemented when the
-code verifies the answer at runtime and refuses when the verification fails
-(`AGENTS.md`, "Do not"). A wrong file is the failure mode that must not happen;
-a refusal with a reason is a legitimate outcome. The old sentence -- "capturing
-that family is the next step; loosening `selectDownloadUrl()` is not" -- stood
-for three weeks and produced a client that could not play its own library.
+**Withdrawn rule.** "Widening the accepted set requires capture evidence" is no
+longer a blocker: implement a media form when the code verifies the answer at
+runtime and refuses on failed verification (`AGENTS.md`, "Do not"). A wrong file
+must not happen; a refusal with a reason is a legitimate outcome.
 
-**The download-*preparation* family is still `[LEAD]` and still unproven.** A
-preparation call returning a short-lived signed URL, separate from the
-playback array, is registered in [`OBSERVED-LEADS.md`](OBSERVED-LEADS.md)
-section 4.6 and discussed in
+**The download-*preparation* family is still `[LEAD]`.** A preparation call
+returning a short-lived signed URL separate from the playback array is
+registered in [`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) §4.6 and discussed in
 [`THIRD-PARTY-IMPLEMENTATIONS.md`](THIRD-PARTY-IMPLEMENTATIONS.md). The
-2026-10-22 capture does not settle it: it shows that a `media_urls[]` entry
-**is** fetchable and decryptable, which is a different claim from "no other
-media source exists". It may still be the route to a different (lossless,
-paid-tier) form. Nothing in the client may depend on it until it is captured.
+2026-10-22 capture shows a `media_urls[]` entry is fetchable and decryptable —
+not that no other media source exists. It may yet be the lossless, paid-tier
+path; nothing may depend on it before capture.
 
 ### 1.5 Capture methodology — probe verdicts, and three shapes the server manufactures
 
-The 2026-09-28/30 recon added a method the earlier corpora did not use: probing
-routes and **reading server validation errors as schema evidence**. The method is
-sound and high-value — it is how a whole write surface was recovered without
-creating anything. It also has three traps, and they are recorded here because
-the failure mode is silent: each one yields output that is shaped exactly like a
-captured contract and is wrong anyway.
+The 2026-09-28/30 recon added a method the earlier corpora lacked: probing routes
+and **reading server validation errors as schema evidence**. It has three silent
+traps — each produces output shaped exactly like a captured contract and wrong
+anyway.
 
 **Validation-error recovery is legitimate; the error's own shape is not.** An
-empty body against a write route returns `422` listing required field names,
-expected types, and complete enum members. That is how the mutation contracts in
-section 5.9 were recovered, and it is `[T1]`-grade. But:
+empty body against a write route returns `422` with required field names, types
+and full enum members — that is how §5.9 was recovered, and it is `[T1]`-grade.
+But:
 
-- **The `loc` chain is fabricated.** A write schema probe reports
-  `loc=['body','spec','is_public']` for a visibility call, yet a nested
-  `{"spec":{...}}` body still fails *Field required* while the **flat**
-  `{"is_public": …}` passes validation and reaches the handler. The `loc` array
-  is a renamed projection of the error, not the wire format. **Read every
-  recovered write schema as flat**, and never reconstruct a client payload by
-  walking `loc`.
-- **`detail` is a string containing a Python `repr()`**, not the RFC 9457 array
-  the field name implies. It breaks any machine parser that expects structured
-  validation problems.
+- **The `loc` chain is fabricated.** A probe reports
+  `loc=['body','spec','is_public']`, yet a nested `{"spec":{...}}` body still
+  fails *Field required* while the **flat** `{"is_public": …}` validates. Read
+  every recovered write schema as flat; never rebuild a payload by walking `loc`.
+- **`detail` is a string holding a Python `repr()`**, not the RFC 9457 array the
+  name implies, so it breaks any structured parser.
 
 **Route registration must be judged by `x-matched-path` equalling the requested
 path, never by status.** The platform returns `x-matched-path: /` for many
@@ -294,15 +244,13 @@ vocabulary observed is
 | `405` on `GET`/`OPTIONS` | registered, POST-only | Existence, no contract. |
 
 **Four routes first recorded as dead were `{param}` path-template artifacts** of
-the prober's own path list, and were reclassified as live on re-probe. A 404 from
-a naive probe is weak evidence, which is the same lesson section 6.2 already
-states for client-side routes.
+the prober's own list and were reclassified live on re-probe. A naive 404 is weak
+evidence — the same lesson §6.2 states for client-side routes.
 
-**Host enumeration is not a name pattern.** `studio-api-beta`, `studio-api-dev`,
-`studio-api-preview`, `studio-api-canary`, and bare `studio-api` do not resolve.
-Staging is the only live non-production tier, and it answers **unauthenticated** —
-which is a disclosure, handled in the responsible-disclosure artifact, not a
-client configuration to adopt.
+**Host enumeration is not a name pattern.** `studio-api-beta`, `-dev`,
+`-preview`, `-canary` and bare `studio-api` do not resolve. Staging is the only
+live non-production tier and answers **unauthenticated** — a disclosure for the
+responsible-disclosure record, not a client configuration.
 
 ## 2. Base URLs and request conventions
 
@@ -322,118 +270,94 @@ client configuration to adopt.
 | `https://clerk.suno.com` | Prototype-era/legacy Clerk host. | `[LEAD]`; not the canonical current web host |
 | `https://studio-api.sky.suno.com` | Alternate/staging name found in scans. | `[LEAD]`; do not substitute for the captured production host |
 
-This table is a **contract-host allowlist**, not a log of every host that
-appeared in the corpus. Hosts observed only as static assets, telemetry,
-analytics, or health checks — including `cdn-o.suno.com`, `goto.suno.com`,
-`s.prod.suno.com`, `statusz.suno.ai`, the hCaptcha asset/endpoint hosts, and the
-telemetry host whose export filename mis-spells the real
-`m-stratovibe.prod.suno.com` — are deliberately **absent** here, because none of
-them carries a promoted contract. Their provenance and SHA-256 hashes are in
-[`raw/README.md`](raw/README.md). Their absence is a fail-closed decision, not an
-oversight: do not add a host here without a captured contract for it.
+This table is a **contract-host allowlist**, not a log of every corpus host.
+Asset, telemetry, analytics and health-check hosts — `cdn-o.suno.com`,
+`goto.suno.com`, `s.prod.suno.com`, `statusz.suno.ai`, the hCaptcha hosts, and
+`m-stratovibe.prod.suno.com` — are deliberately **absent**: none carries a
+promoted contract. Provenance is in [`raw/README.md`](raw/README.md). Never add a
+host here without a captured contract for it.
 
-**Named trap — the CloudFront domains in this corpus are not media.** A scan of
-the 2026-09 bundle corpus surfaces four CloudFront hosts that appear nowhere in
-this table, and they have exactly the shape of a media origin:
-`d3uc069fcn7uxw`, `d20xtzwzcl0ceb`, `d2lb3d8e434rsy`, and `dn3ebm5xp8ng9`.
-They are **Datadog RUM browser-agent `intakeOrigins`**, sitting in a telemetry
-module beside `www.datadoghq-browser-agent.com` and `http://localhost`. They
-deliver no Suno bytes and they are not allowlist candidates.
+**Named trap — the CloudFront domains in the bundle corpus are not media.**
+`d3uc069fcn7uxw`, `d20xtzwzcl0ceb`, `d2lb3d8e434rsy` and `dn3ebm5xp8ng9` are
+Datadog RUM browser-agent `intakeOrigins` sitting beside
+`www.datadoghq-browser-agent.com` and `http://localhost`. They carry no Suno
+bytes. The one CloudFront host we *do* hold as `[T1]`, `d2lwuy8qc234o3`, appears
+**zero** times in that corpus — a bundle host that looks right is not a captured
+one.
 
-Worth recording because the reverse also holds: the one CloudFront host we *do*
-hold as `[T1]` — `d2lwuy8qc234o3` — appears **zero** times in that corpus. A
-bundle is not where the media-host evidence lives, and a bundle host that looks
-right is not the same as a captured one.
+Naming a captcha provider in §3.4 does **not** add a captcha host, widget or
+challenge endpoint here. A sitekey is a public embed value, not an API contract.
 
-Naming a captcha provider in section 3.4 does **not** add any captcha host,
-widget, or challenge endpoint here. A sitekey is a public embed value, not an
-API contract, and a client must not send requests to a captcha service that is
-not in this table.
-
-All Studio routes in this document are host-relative paths beginning with
-`/api/`, for example `https://studio-api-prod.suno.com/api/feed/v3`. Raw scan
-artifacts such as `/marketplace/api/...` are frontend-prefix contamination, not
-literal Studio endpoints. Normalize those artifacts back to `/api/...` before
-comparison, while preserving the remainder of the path and trailing slash.
+All Studio routes here are host-relative paths starting `/api/`, e.g.
+`https://studio-api-prod.suno.com/api/feed/v3`. Scan artifacts like
+`/marketplace/api/...` are frontend-prefix contamination: normalize to `/api/...`
+while preserving the rest of the path and any trailing slash.
 
 ### 2.2 Studio request conventions
 
-- Authentication is normally `Authorization: Bearer {suno_api_jwt}`.
-- Captured Studio requests also used `Device-Id`, `Browser-Token`, `Origin`,
-  `Referer`, and a browser `User-Agent`. Treat the exact required subset as
-  route/capture-specific; do not claim every route requires every header.
-- `Device-Id` was a UUID-shaped value in capture. `Browser-Token` encoded a
-  timestamp-shaped JSON value. Neither value is reproduced here.
-- Captured cross-origin Studio request families were preceded by successful
-  `OPTIONS` preflights. Native clients do not gain browser CORS behavior, but
-  cookie-jar and header handling still need capture-backed testing.
-- JSON, form encoding, and multipart are not interchangeable. The feed and
-  Studio audio-upload initializer/finisher use JSON; Clerk session POSTs use
-  form encoding; the returned storage URL receives a direct multipart upload.
-  For all other routes, use only a directly captured content type.
-- The direct storage upload does not use the Suno bearer. It uses the temporary
-  URL and policy fields returned by the initializer. Treat those fields as
-  short-lived secrets: never log, persist, or construct them independently.
-- IDs are opaque. Do not assume a UUID, numeric ID, or session ID can be
-  substituted for another merely because their textual forms differ.
-- Do not automatically add or remove a trailing slash. Both forms can occur in
-  scans, and the distinction is sometimes meaningful.
-- Do not infer required fields from JavaScript property names, UI labels, or
-  old prose. Only captured field names belong in a request contract.
+- Auth is normally `Authorization: Bearer {suno_api_jwt}`.
+- Captured Studio requests also sent `Device-Id`, `Browser-Token`, `Origin`,
+  `Referer`, browser `User-Agent`. The subset is route/capture-specific; no
+  route requires every header.
+- `Device-Id` was UUID-shaped, `Browser-Token` a timestamp-shaped JSON value.
+  Neither is reproduced here.
+- Cross-origin families were preceded by `OPTIONS` preflights. Native clients
+  gain no CORS behaviour, but cookie-jar and header handling still need
+  capture-backed testing.
+- JSON, form encoding and multipart are not interchangeable: feed and the audio
+  upload pair use JSON, Clerk session POSTs form encoding, the returned storage
+  URL a direct multipart upload. Elsewhere use only a captured content type.
+- The storage upload uses the initializer's temporary URL and policy fields, not
+  the Suno bearer. Treat them as short-lived secrets: never log, persist or
+  construct them.
+- IDs are opaque — never substitute one for another on text form alone.
+- Never add or remove a trailing slash; both forms occur and the difference can
+  be meaningful.
+- Never infer fields from JS names, UI labels or old prose. Only captured field
+  names belong in a request contract.
 
 ### 2.3 Response handling
 
-- Parse defensively: a field not required by a captured request may be absent,
-  null, empty, or added later.
-- Distinguish an empty string from a missing field. Captured generation clips
-  begin with empty media URL strings while processing.
-- Do not log bearer tokens, Clerk cookies, OAuth state/code values, user IDs,
-  email addresses, or complete media URLs when they identify private content.
-- The 2026-09-22 recon is request-only. It establishes no response status,
-  redirect status, response body, or cookie-setting behavior for that run.
+- Parse defensively: any field may be absent, null, empty or added later.
+- Distinguish an empty string from a missing field; captured generation clips
+  start with empty media URL strings while processing.
+- Never log bearer tokens, Clerk cookies, OAuth state/code values, user IDs,
+  emails or complete media URLs that identify private content.
+- The 2026-09-22 recon is request-only: no status, redirect, body or cookie
+  behaviour is established for that run.
 
 ## 3. Authentication and OAuth
 
-The Clerk cookie families relevant to the observed flow, the captured Google
-web-flow request table, and the binding native-callback gate are owned by
-[`OAUTH_REDIRECT_ANALYSIS.md`](OAUTH_REDIRECT_ANALYSIS.md). They are not
-duplicated here. That file is the only place a native-callback requirement may
-be stated.
+Clerk cookie families, the captured Google web-flow request table and the
+binding native-callback gate are owned by
+[`OAUTH_REDIRECT_ANALYSIS.md`](OAUTH_REDIRECT_ANALYSIS.md) and are not duplicated
+here. That file is the only place a native-callback requirement may be stated.
 
 ### 3.1 Canonical bearer acquisition and session-token routes
 
-1. Send `GET /v1/client` on the Clerk host with the captured cookie context.
-   The 2026-09-24 request had no query keys; the 2026-08-25 request included
-   version query keys. Both are `[T1]` point-in-time variants.
-2. Read the active session identifier from
-   `response.last_active_session_id` and the bearer from the matching
-   `response.sessions[].last_active_token.jwt`. Do not assume array position.
-   `[T1]`
-   In the 2026-08-25 capture the four available identifiers — the envelope's
-   `response.last_active_session_id`, `response.sessions[0].id`, the access
-   token's `sid` claim, and the `{sid}` path segment of the `touch` request —
-   are the same value, which corroborates selecting from the envelope. That is
-   one capture containing one session, so it does not prove the envelope
-   selector and the `sid` claim stay identical for a multi-session account. The
-   envelope remains the selector; the rule above is unchanged
+1. `GET /v1/client` on the Clerk host with the captured cookie context.
+   2026-09-24 sent no query keys, 2026-08-25 version keys; both `[T1]`
+   point-in-time variants.
+2. Read the session id from `response.last_active_session_id` and the bearer from
+   the matching `response.sessions[].last_active_token.jwt`. Never assume array
+   position. `[T1]`
+   In 2026-08-25 all four identifiers — envelope `last_active_session_id`,
+   `sessions[0].id`, the token's `sid` claim, and the `touch` `{sid}` segment —
+   were identical. One capture, one session: that does not prove it holds for
+   multi-session accounts. The envelope stays the selector
    ([conflict register](#appendix-a--explicit-conflict-register)).
-3. Use that bearer as `Authorization: Bearer {jwt}` for Studio API calls.
-   `[T1]`
-4. `POST /v1/client/sessions/{sid}/touch` is directly observed. The 2026-09-24
-   request had no query keys and used form body `intent=focus`; its 200 response
-   contained both `client` and `response` session envelopes. The 2026-08-25
-   capture used version query keys and an empty form body. Both are `[T1]`
-   point-in-time variants; a client must not synthesize a hybrid or assume one
-   variant is universally required.
-5. `POST /v1/client/sessions/{sid}/tokens` is also directly observed. The
-   2026-09-24 request had no query keys and an empty form body; its 200 response
-   was a top-level object containing `jwt`. `[T1]`
+3. Use that bearer as `Authorization: Bearer {jwt}` for Studio calls. `[T1]`
+4. `POST /v1/client/sessions/{sid}/touch` — 2026-09-24 sent no query keys and
+   form body `intent=focus`, 200 carrying `client` and `response` envelopes;
+   2026-08-25 sent version query keys with an empty body. Both `[T1]` variants;
+   never synthesize a hybrid or pick one as universally required.
+5. `POST /v1/client/sessions/{sid}/tokens` — 2026-09-24 sent no query keys and an
+   empty body, 200 returning a top-level `jwt`. `[T1]`
 
-`POST /v1/client/sessions/{sid}/tokens/api` remains unobserved. Because both
-`tokens` and `touch` are now captured, neither may be described as universally
-replacing the other. Route preference, fallback order, and universal
-requiredness remain `[VERIFY]`. A prototype-era `clerk.suno.com` client-suffix
-route is not part of the current observed flow.
+`POST /v1/client/sessions/{sid}/tokens/api` remains unobserved. Since both
+`tokens` and `touch` are captured, neither universally replaces the other;
+preference, fallback order and requiredness stay `[VERIFY]`. The
+prototype-era `clerk.suno.com` client-suffix route is not part of the flow.
 
 ### 3.2 Captured auth and OAuth route catalog
 
@@ -453,62 +377,47 @@ them remain recorded in [Appendix A](#appendix-a--explicit-conflict-register).
 | POST | `/v1/client/verify` | Clerk cookies | Captcha-gated Clerk session heartbeat/keepalive; 204 No Content every observed time | `[T1]` Burp 2026-08-25, 5 items | not-in-code |
 | GET | `/v1/environment` | Clerk/public instance context | Clerk instance/environment configuration | `[T1]` Burp 2026-08-25 | not-in-code |
 
-`POST /v1/client/sessions/{sid}/tokens` is `[T1]` and `wired` since
-2026-10-17 (tokens-first mint route, `touch` fallback). Before that it was
-`not-in-code`: captured, not implemented. That combination was the intended
-use of the `Implemented` column — see section 1.3.
+`POST /v1/client/sessions/{sid}/tokens` has been `[T1]` and `wired` since
+2026-10-17 (tokens-first, `touch` fallback); before that it was the intended
+`not-in-code` case for §1.3.
 
 **`sign_ins` form contract — `[T1]`.** The 2026-08-25 capture recorded a
-form-encoded body whose field names, in captured order, were `strategy`,
-`redirect_url`, and `action_complete_redirect_url`, with `strategy` observed as
-`oauth_google`, `redirect_url` naming a `suno.com` SSO completion path, and
-`action_complete_redirect_url` carrying the post-handshake target with the
-handshake value embedded as a query parameter. No value is reproduced here. This
-is the **field contract only**: the SSO completion route named by
-`redirect_url` was never itself exchanged, and its lead row stays `[LEAD]` in
-[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md). Do not promote that route from this
-observation, and do not assume `strategy` or `action_complete_redirect_url`
-are the only legal values for other providers.
+form-encoded body with fields, in order, `strategy` (`oauth_google`),
+`redirect_url` (a `suno.com` SSO completion path), and
+`action_complete_redirect_url` (the post-handshake target with the handshake
+value in a query parameter). No value is reproduced here. **Field contract
+only**: the completion route named by `redirect_url` was never itself exchanged
+and stays `[LEAD]` in [`OBSERVED-LEADS.md`](OBSERVED-LEADS.md). Do not assume
+those are the only legal values for other providers.
 
-**A second captured `sign_ins` form — the app's silent Google sign-in —
-`[T1]` 2026-11-26.** The mobile client posts the same route as
-`application/x-www-form-urlencoded` with a **two-field** body, `strategy` and
-`token`, where `strategy` was `google_one_tap` and `token` was a Google ID
-token. That is a different field set from the web flow's `strategy` /
-`redirect_url` / `action_complete_redirect_url`, and it does not contradict it:
-the web flow completes a redirect, this one hands Clerk an already-issued
-identity token. The `200` answered the ordinary `sign_in_attempt` envelope
-(`status: "complete"`, `created_session_id`, `is_new_user`) and set the
-`__client` refresh cookie plus `__client_uat` and `sessionid`, so this is a
-**token exchange that never leaves `suno.com`** and is the only captured
-completion of that kind.
+**The app's silent Google sign-in — `[T1]` 2026-11-26.** The mobile client posts
+the same route as `application/x-www-form-urlencoded` with a **two-field** body,
+`strategy=google_one_tap` and `token` (a Google ID token). It does not contradict
+the web flow: that one completes a redirect, this one hands Clerk an
+already-issued identity token. The `200` returned the ordinary
+`sign_in_attempt` envelope (`status: "complete"`, `created_session_id`,
+`is_new_user`) and set `__client`, `__client_uat` and `sessionid` — the only
+captured completion of this kind.
 
-Two things it does not establish, and both matter for this client: the ID
-token was minted for the **app's own** Google client (its `azp` names an
-`…apps.googleusercontent.com` iOS client), so a desktop cannot obtain an
-equivalent token for it; and nothing here says a Google ID token issued to any
-other client is accepted. A Google ID token still is not a Suno Studio bearer,
-and none may be placed in `SunoClient`.
+What it does not establish: the ID token was minted for the **app's own** Google
+client (`azp` names an `…apps.googleusercontent.com` iOS client), so a desktop
+cannot obtain one, and nothing says a token from another client is accepted. A
+Google ID token is still not a Studio bearer; none may enter `SunoClient`.
 
-**`verify` is a different route from `/v1/verify`.** `POST /v1/client/verify`
-is now `[T1]`; `/v1/verify` is a separate, still-unobserved route with its own
-conflict-register entry and its own `[VERIFY]` lead row. Do not merge them,
-alias them, or read the resolution of one as evidence about the other.
+**`verify` is not `/v1/verify`.** `POST /v1/client/verify` is `[T1]`;
+`/v1/verify` is separate, unobserved, and has its own conflict row and `[VERIFY]`
+lead. Never merge or alias them.
 
 **Stale lead row.** The `/v1/client/verify` row in
-[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) is superseded by the resolution above
-and should be dropped from that file by its owner. This master wins on
-conflict, so the lead row is not authority and nothing in this section is
-waiting on it; it is called out here only so a reader who lands on the lead
-file first is not misled.
+[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) is superseded and should be dropped by
+its owner; this master wins on conflict, so nothing here waits on it.
 
 ### 3.3 Captured Clerk credential shapes — `[T1]`
 
-The 2026-08-25 export makes three distinct credentials observable. Record
-**shapes, claim names, and lifetimes only**. No token, `secret`, `jti`/`jit`,
-`client_id`, `user_id`, session identifier, email, handle, or other account
-value is reproduced anywhere in this document, and none may be logged,
-persisted, or reconstructed from these names.
+The 2026-08-25 export makes three credentials observable. Record **shapes, claim
+names and lifetimes only** — no token, `secret`, `jti`/`jit`, `client_id`,
+`user_id`, session id, email or handle is reproduced here, and none may be
+logged, persisted or reconstructed from these names.
 
 | Credential | Where it appears | Observed shape | Observed lifetime |
 |---|---|---|---|
@@ -516,59 +425,48 @@ persisted, or reconstructed from these names.
 | Refresh token | A separate credential inside the `__client` cookie — not the `__session` access cookie | RS256, same `kid`; carries a `suno.com/claims/token_type` of `refresh`, a `suno.com/claims/client_id`, `iss`, `exp`, and a `secret` claim that is the actual bearer material | **≈ 1 year**, matching the observed `Set-Cookie` `Max-Age=31536000` |
 | Handshake nonce | The `__clerk_handshake` query value appended to the handshake `redirect_url`, and the `Max-Age=0` cookie of the same name | RS256; `suno.com/claims/token_type` of `handshake`, `iss`, plus a `handshake` **array whose entries are literal `Set-Cookie` directive strings** | One-shot (`Max-Age=0`) |
 
-Access-token claim names, by group, as observed on the wire: the standard
-`aud` (`suno-api`), `azp` (`https://suno.com`), `iss` (`https://auth.suno.com`),
-`sub`, `sid`, `iat`, and `exp`; the namespaced identity claims
-`suno.com/claims/token_type`, `suno.com/claims/user_id`,
-`suno.com/claims/email`, `https://suno.ai/claims/clerk_id`, and
-`https://suno.ai/claims/email`; the device/session group `suno/did` (a numeric
-device id), `suno/handle`, `suno/user_id`, `suno/username`, and `suno/joined`;
-and the entitlement/anti-abuse group `plan`, `jit`, and `fva`. Treat this as an
-observed claim-name set for one capture, not a closed schema: a client must not
-reject a token for carrying an unknown claim, and must not require any claim
-beyond the ones it actually reads.
+Access-token claim names as observed: standard `aud` (`suno-api`), `azp`
+(`https://suno.com`), `iss` (`https://auth.suno.com`), `sub`, `sid`, `iat`,
+`exp`; namespaced `suno.com/claims/token_type`, `suno.com/claims/user_id`,
+`suno.com/claims/email`, `https://suno.ai/claims/clerk_id`,
+`https://suno.ai/claims/email`; device/session `suno/did` (numeric),
+`suno/handle`, `suno/user_id`, `suno/username`, `suno/joined`; entitlement
+`plan`, `jit`, `fva`. One capture's claim set, not a closed schema: never reject
+an unknown claim, never require one beyond what the client reads.
 
-The `__client_uat` cookie is a separate, **non-secret**, suffixed and
-instance-keyed companion cookie (`Domain=suno.com`, `Max-Age=31536000`). It is
-session-presence metadata, not a credential, and must not be treated as a
-refresh token or substituted for the `__client` refresh credential. The
-instance-key suffixes themselves belong to the cookie families owned by
+`__client_uat` is a separate **non-secret** instance-keyed companion cookie
+(`Domain=suno.com`, `Max-Age=31536000`) carrying session-presence metadata. It
+is not a credential and never substitutes for the `__client` refresh credential;
+suffixes are owned by
 [`OAUTH_REDIRECT_ANALYSIS.md`](OAUTH_REDIRECT_ANALYSIS.md).
 
 **What the handshake is — `[T1]`.** `GET /v1/client/handshake` takes an absolute
-`redirect_url` and answers 302 with a `Location` carrying the same URL plus the
-handshake nonce as a query value. The nonce's `handshake` array is the
-sanctioned mechanism for exchanging a refresh credential for a session
-credential: its entries are literal cookie directives, observed clearing
-`__session` and `__clerk_handshake` and setting `__client_uat` to `0`. Observed
-query-key names were `redirect_url`, `__clerk_api_version`,
-`suffixed_cookies`, `__clerk_hs_reason`, and `format` (value `nonce`); the
-observed `__clerk_hs_reason` value was `client-uat-but-no-session-token`. This
-is a coherent, directly observed exchange contract.
+`redirect_url` and answers 302 with a `Location` carrying that URL plus the
+handshake nonce. The nonce's `handshake` array is the sanctioned way to exchange
+a refresh credential for a session credential: literal cookie directives that
+clear `__session` and `__clerk_handshake` and set `__client_uat` to `0`. Observed
+query keys: `redirect_url`, `__clerk_api_version`, `suffixed_cookies`,
+`__clerk_hs_reason` (`client-uat-but-no-session-token`), `format=nonce`.
 
-**What it does not establish.** It is **not** proof that a non-`suno.com`
-`redirect_url` — and in particular an app-owned `http://127.0.0.1:<port>`
-loopback target — is accepted. Both observed `redirect_url` values were
-`https://suno.com/…`. Whether Clerk validates or honours an arbitrary
-`redirect_url` is the single open question, and it is owned by
-[`OAUTH_REDIRECT_ANALYSIS.md`](OAUTH_REDIRECT_ANALYSIS.md), whose gate is
-unchanged by this section. **This section is not that gate and must not be
-read as a relaxation of it.** A client must not hand-roll the handshake,
-synthesize a `Set-Cookie` directive array, or construct a nonce.
+**What it does not establish.** Not that a non-`suno.com` `redirect_url` — in
+particular a `http://127.0.0.1:<port>` loopback target — is accepted; both
+observed values were `https://suno.com/…`. Whether Clerk honours an arbitrary
+`redirect_url` is the single open question, owned by
+[`OAUTH_REDIRECT_ANALYSIS.md`](OAUTH_REDIRECT_ANALYSIS.md). **This section is not
+that gate and does not relax it.** Never hand-roll the handshake, synthesize a
+`Set-Cookie` array, or construct a nonce.
 
-The 3600 s measured access-token lifetime is also the independent confirmation
-that the client's sub-hour proactive-refresh window is proportionate; it does
-not establish a refresh cadence, a refresh-route preference, or a server
-renewal policy. Route selection among `tokens` and `touch` remains `[VERIFY]`
-(section 3.1 and the [conflict register](#appendix-a--explicit-conflict-register)).
+The measured 3600 s lifetime confirms the sub-hour proactive-refresh window is
+proportionate; it establishes no refresh cadence, route preference or server
+renewal policy. `tokens` vs `touch` remains `[VERIFY]` (§3.1,
+[conflict register](#appendix-a--explicit-conflict-register)).
 
 ### 3.4 Captured Clerk instance and captcha configuration — `[T1]`
 
 `GET /v1/environment` (14 KB JSON) is `[T1]` and `not-in-code`. Only the fields
-below are recorded. Other top-level keys observed in the same response —
-`user_settings`, `commerce_settings`, `fraud_settings`, `api_keys_settings`,
-`maintenance_mode`, and `organization_settings` — are named here and their
-contents are deliberately not reproduced.
+below are recorded. Other top-level keys in the response — `user_settings`,
+`commerce_settings`, `fraud_settings`, `api_keys_settings`, `maintenance_mode`,
+`organization_settings` — are named only; contents deliberately not reproduced.
 
 | Field | Observed value | Notes |
 |---|---|---|
@@ -589,12 +487,11 @@ They are not two names for one challenge and must never be conflated.
 |---|---|---|
 | Clerk authentication — the `/v1/client/verify` heartbeat (section 5.1) | **Cloudflare Turnstile** | `display_config` reported `captcha_provider: turnstile`, `captcha_heartbeat: true`, and `captcha_widget_type: smart`. The `captcha_token` values on the wire had Turnstile's `1.<payload>.<hash>` shape, which independently rules out hCaptcha for this route. |
 | The `suno.com` web sign-in and session-recovery **UI** | **hCaptcha** | The 2026-09-22 sanitized recon records `POST`/`OPTIONS` to `api.hcaptcha.com/getcaptcha/…` on those pages. A separate provider, on a different surface, with a different token shape. |
-| Generation — `POST /api/c/check` (section 5.4) | **Cloudflare Turnstile, version `2`.** `[T1]` | The 2026-09-30 recon **captured the response body**: `POST /api/c/check` with `{"ctype":"generation"}` answered `200` with `{"required": <bool>, "captcha_version": 2}`. The provider follows from `captcha_version` against the server's map — `1` = hCaptcha, `2` = Turnstile — so this is a directly observed response contract, not a bundle inference. Corroborating client constants `TURNSTILE_GENERATION_CAPTCHA_VERSION = 2` and `HCAPTCHA_GENERATION_CAPTCHA_VERSION = 1` agree but remain `[LEAD]` on their own; `FORCE_ENABLE_CAPTCHA = false` is a bundle default, `[LEAD]`, and not a promise for any account. Still uncaptured: any sitekey, token lifetime, widget mode, or token format for this route. **`required` is per-account, not universal.** The one captured call returned `required: false`; that records what *that* account was told, and a decision of "above a trust threshold" is the plain reading of a per-account `false`. It is not a guarantee for any other account, not a promise for future calls, and **not authorization to solve a challenge** — automating a captcha is a terms-of-service decision for a human to make, never an engineering inference from a `false`. |
+| Generation — `POST /api/c/check` (section 5.4) | **Cloudflare Turnstile, version `2`.** `[T1]` | 2026-09-30 recon **captured the body**: `{"ctype":"generation"}` → `200` `{"required": <bool>, "captcha_version": 2}`. The provider follows the server's `captcha_version` map (`1` = hCaptcha, `2` = Turnstile), so this is an observed response contract, not a bundle inference. Client constants `TURNSTILE_GENERATION_CAPTCHA_VERSION = 2` and `HCAPTCHA_GENERATION_CAPTCHA_VERSION = 1` agree but stay `[LEAD]` alone; `FORCE_ENABLE_CAPTCHA = false` is a bundle default, `[LEAD]`. Uncaptured: sitekey, token lifetime, widget mode, token format. **`required` is per-account, not universal** — the one captured call returned `required: false`, which records what *that* account was told (`false` most simply means above a trust threshold), guarantees nothing for another account or a later call, and is **not authorization to solve a challenge**; automating a captcha is a human's ToS decision, never an inference from a `false`. |
 
-The two Turnstile sitekeys below are the one secret-shaped value class this
-document may carry, because they are public by design: Cloudflare sitekeys are
-published for embedding in every page that uses them and grant no access to
-anything. Recording them is what makes the captcha contract usable.
+The two Turnstile sitekeys below are the only secret-shaped values this document
+may carry: Cloudflare sitekeys are public by design, embedded in every page that
+uses them, and grant no access. Recording them is what makes the contract usable.
 
 ```text
 display_config.captcha_provider             = "turnstile"
@@ -605,14 +502,11 @@ display_config.captcha_public_key_invisible = "0x4AAAAAAAFV93qQdS0ycilX"
 display_config.captcha_oauth_bypass         = []
 ```
 
-`captcha_oauth_bypass` was an empty list. Separately, the `/v1/client` envelope
-carries two top-level fields the master previously did not mention:
-`captcha_bypass` (observed `false`), a second and independent captcha-requirement
-signal alongside the `display_config` values above, and `cookie_expires_at`, an
-epoch-millisecond timestamp whose observed value equalled the access token's
-`exp` × 1000. Both field names are captured; **infer nothing about
-`captcha_bypass` semantics beyond its name**, and treat `cookie_expires_at`
-as advisory metadata rather than a guaranteed session lifetime.
+`captcha_oauth_bypass` was empty. The `/v1/client` envelope also carries
+`captcha_bypass` (`false`), an independent captcha-requirement signal beside the
+`display_config` values, and `cookie_expires_at` (epoch ms, equal to the access
+token's `exp` × 1000). **Infer nothing about `captcha_bypass` beyond its name**;
+treat `cookie_expires_at` as advisory metadata, not a session lifetime.
 
 A client must not solve or replay a Turnstile token, must not send one from
 either route to the other, and must not treat either sitekey as an API
@@ -673,16 +567,14 @@ The endpoint mirror also carries a `SESSION_CATALOG` alias for the same
 | GET | `/api/project/{project_id}/pinned-clips` | Bearer | Pinned clips for any project, not just `default` | `[T1]` HAR-11 2026-11-06; §4.10 | constant-only |
 | POST | `/api/project/{project_id}/clips` | Bearer | Add clips to a project; body `{update_type, metadata:{clip_ids}}`; 204 | `[T1]` HAR-11 2026-11-06; §4.10 | constant-only |
 
-Project **read** operations are `[T1]`. Project **mutation** operations are not: the
-2026-09-28 recon establishes that the following are **registered** — create-project,
-save-project, render-state, render-state-multitrack, `project_revision/{id}/clone`,
-`create-or-load-project-for-clip/{id}`, project trash, project clips, collaborators,
-collaborator-me, invite, and project metadata. Existence is `[REGISTERED]`, not `[T1]`:
-most were read from the client bundle rather than probed, so no request or response
-shape is observed. **No project creation, collaboration, or Studio save/render contract
-is captured**, and none of these may be wired on existence alone. The consequence for
-this client is recorded in the backlog: the music-video workspace surface is gated on
-our own wiring, not on Suno's API.
+Project **reads** are `[T1]`; **mutations** are not. The 2026-09-28 recon shows these
+**registered** — create-project, save-project, render-state, render-state-multitrack,
+`project_revision/{id}/clone`, `create-or-load-project-for-clip/{id}`, project trash,
+project clips, collaborators, collaborator-me, invite, project metadata. That is
+`[REGISTERED]`, not `[T1]`: most came from the bundle, not a probe, so no shape is
+observed. **No project creation, collaboration or Studio save/render contract is
+captured**, and none may be wired on existence alone — the video-workspace surface is
+gated on our own wiring, not Suno's API.
 
 ### 4.4 Generation, lyrics, prompts, and analysis
 
@@ -781,27 +673,25 @@ clip feed `/feed/v3` is the opposite: it honours `limit` up to 100 and answers 4
 `page_size`.) A third feed also appeared in that response — `recently_played`, 9 items,
 `next_cursor "10"` — so the library page is assembled from at least three containers.
 
-Two sessions (2026-10-21 and 2026-10-24) sent `{cursor: null, customization:
+Two sessions (2026-10-21, 2026-10-24) sent `{cursor: null, customization:
 {include_synthetic: true}}` with **no `page_size`** and got the same first page:
-`library_playlists` with `items` length **11**, `item_count: 57`,
-`next_cursor: "10"`. The array is 11 because it carries one synthetic row
-(`liked_songs`, `is_pinned_in_library: true`) that does not advance the cursor;
-offset arithmetic must use `next_cursor`, never `items.length`.
-**"More than ten tracks a call" is therefore not supported by the captures** —
-what is faster here is the *shape*, not the page size: one call describes
-playlists/albums/cards without hydrating their clips, and `playlist_clips` is
-**empty** in the library listing (a playlist's clips still need their own feed).
-The bundle's own default `page_size` for the feed hooks is 12, and `page_size` is
-accepted by `/unified/feed`; whether `unified/library` honours it is `[VERIFY]`
-because no capture sent one.
+`library_playlists`, `items` length **11**, `item_count: 57`,
+`next_cursor: "10"`. Eleven because one synthetic row (`liked_songs`,
+`is_pinned_in_library: true`) does not advance the cursor — use `next_cursor`,
+never `items.length`.
+**"More than ten tracks a call" is unsupported by the captures.** What is faster
+is the *shape*: one call describes playlists/albums/cards without hydrating
+clips, and `playlist_clips` is **empty** in the listing (a playlist's clips need
+their own feed). The bundle defaults feed-hook `page_size` to 12 and
+`/unified/feed` accepts it; `unified/library` honouring it is `[VERIFY]` (no
+capture sent one).
 
-**Host facts.** `suno.com` with base `/a/api` is now captured for two surfaces
-(this one and §4.8's notification v3), so it is an allowlist candidate. The same
-capture shows `audio_url` as `https://studio-api.prod.suno.com/api/forbidden` —
-a placeholder pointed at a host this client has never called, and the *playable*
-form is still `media_urls[]`. **Do not wire `studio-api.prod` or the
-`m-stratovibe.prod` telemetry host** that appears in the same session: neither is
-an audio or API route this client needs.
+**Host facts.** `suno.com` with base `/a/api` is captured for two surfaces (this
+one, §4.8's notification v3), so it is an allowlist candidate. The same capture
+shows `audio_url` as `https://studio-api.prod.suno.com/api/forbidden` — a
+placeholder pointing at a host this client never calls; the playable form is
+still `media_urls[]`. **Do not wire `studio-api.prod` or the `m-stratovibe.prod`
+telemetry host**: neither is an audio or API route this client needs.
 
 #### 2026-10-26 — a playlist's clips, read back (`[T1]`, read-only probe)
 
@@ -809,14 +699,14 @@ an audio or API route this client needs.
 GET https://suno.com/a/api/playlist/{playlist_id}/?page=1     200  17 130 bytes for a 2-clip playlist
 ```
 
-The body is the **playlist object at top level** — not `{playlist, playlist_clips}` as
-the bundle's shape implied. Keys: `entity_type, id, name, playlist_clips[], image_url,
-num_total_results, current_page, is_owned, is_trashed, is_public, is_hidden,
-user_display_name, user_handle, user_avatar_image_url, user_is_verified, description,
-upvote_count, dislike_count, flag_count, skip_count, play_count, song_count,
-total_duration, is_discover_playlist`. Each `playlist_clips[]` entry is
-`{clip, relative_index, created_at}`, and `clip` is the same `song_schema` the feed
-returns.
+The body is the **playlist object at top level** — not the `{playlist,
+playlist_clips}` the bundle implied. Keys: `entity_type, id, name, playlist_clips[],
+image_url, num_total_results, current_page, is_owned, is_trashed, is_public,
+is_hidden, user_display_name, user_handle, user_avatar_image_url,
+user_is_verified, description, upvote_count, dislike_count, flag_count,
+skip_count, play_count, song_count, total_duration, is_discover_playlist`. Each
+`playlist_clips[]` entry is `{clip, relative_index, created_at}`; `clip` is the
+feed's `song_schema`.
 
 **Paging:** `?page=N` is 1-based and there is **no `has_more`**; a page past the end is a
 200 with an empty `playlist_clips` and a 699-byte body, so "finished" is
@@ -836,34 +726,28 @@ POST https://suno.com/a/api/gen/{clip_id}/update_reaction_type/     200
 | Like | `{"reaction":"LIKE","recommendation_metadata":{}}` | `{play_count, skip_count, flagged, reaction_type, clip, updated_at}` |
 | Unlike | `{"reaction":null,"recommendation_metadata":{}}` | `{play_count, skip_count, flagged, clip, updated_at}` |
 
-**Three asymmetries that would each bite an implementation written from the obvious
-guess:**
+**Three asymmetries that each bite the obvious implementation:**
 
-1. **The request spells the state, the response abbreviates it.** The request takes
-   `"LIKE"` (and JSON `null` to clear); the response reports `reaction_type: "L"`.
-2. **`reaction_type` is absent from the unlike response**, not empty-string. A parser
-   that requires it turns every unlike into a failure.
-3. **`clip` is an id string, not the clip object.** 159 bytes for the whole response —
-   a caller that expects the updated song has to re-read it, and the id is the only
-   thing telling it which one changed.
+1. **Request spells the state, response abbreviates it.** Request takes `"LIKE"`
+   (JSON `null` clears); response reports `reaction_type: "L"`.
+2. **`reaction_type` is absent from the unlike response**, not empty-string. A
+   parser that requires it turns every unlike into a failure.
+3. **`clip` is an id string, not the object** (159-byte body). A caller expecting
+   the updated song must re-read it; the id is all that says which one changed.
 
-`recommendation_metadata` is an object and was empty on both calls; treat it as an
-opaque passthrough rather than inventing keys. Dislike (presumably `"DISLIKE"` and a
-response letter of `"D"`) is **not** captured — the single data point above says the
-letter is the initial, which is a guess until someone repeats the exercise with the
-dislike control.
+`recommendation_metadata` was empty on both calls — treat it as an opaque
+passthrough, do not invent keys. Dislike (`"DISLIKE"`, response letter
+presumably `"D"`) is **not** captured.
 
-**Two cursor styles coexist, per route.** `unified/library`'s `next_cursor` is a
-numeric string offset (`"10"`); `feed/v3`'s is a 36-character opaque token with a
-sibling `has_more` boolean. Code that shares one pagination helper across the two
-will misparse one of them.
+**Two cursor styles, per route.** `unified/library`'s `next_cursor` is a numeric
+string offset (`"10"`); `feed/v3`'s is a 36-character opaque token with a sibling
+`has_more`. One shared pagination helper misparses one of them.
 
 No id, token, cookie or CDN URL from that capture is recorded here.
 
-**Server-side search is `filters.searchText` on `POST /feed/v3` — `[T1]` 2026-11-08.**
-Captured from the signed-in web client by typing in the library search box on
-`/me`, with the request and response observed through the page's own network
-stack (no replay, no token handling outside the browser). The request body was:
+**Server-side search is `filters.searchText` on `POST /feed/v3` — `[T1]`
+2026-11-08**, captured by typing in the library search box on `/me` through the
+page's own network stack (no replay, no token handling outside the browser):
 
 ```
 {cursor: null|string, limit: number,
@@ -873,12 +757,10 @@ stack (no replay, no token handling outside the browser). The request body was:
            searchText: string}}
 ```
 
-and the response is the ordinary feed envelope `{clips, has_more,
-search_request_id}`, where `search_request_id` is present only on a search. A
-typing keystroke issues one such request per debounce; there is no separate
-`/search` route for the library box. `filters.searchText` is therefore the real
-contract, and the earlier `[LEAD]` (and the "local filtering only" note above)
-is superseded for the library search box.
+Response is the ordinary feed envelope `{clips, has_more, search_request_id}`,
+where `search_request_id` appears only on a search. One request per keystroke
+debounce; there is no separate `/search` route for the library box. The earlier
+`[LEAD]` and the "local filtering only" note are superseded.
 
 The Explore/search page uses two different routes, also `[T1]` 2026-11-08:
 
@@ -887,24 +769,20 @@ The Explore/search page uses two different routes, also `[T1]` 2026-11-08:
 | POST | `/unified/search/suggest` | `{term: string, suggestion_size: number, content_size: number}` | `{feed}` |
 | POST | `/unified/search/omnisearch` | `{term: string, completion_method: string}` | `{feed: {feed_id, feed_title, items}}` |
 
-`suggest` fires per keystroke while typing; `omnisearch` fires on submit and the
-page then shows `/explore?q=…`. The inner shape of `feed.items` was not captured
-before the session expired, so item kinds stay `[LEAD]`. `/api/search`,
-`/search/history`, `/search/users`, `/unified/search/suggest/history` and
-`/unified/search/suggest/history/item` were **not** observed; they remain
-`[LEAD]` in §4.5 of OBSERVED-LEADS and must not be wired.
+`suggest` fires per keystroke, `omnisearch` on submit (page then shows
+`/explore?q=…`). `feed.items` inner shape was not captured, so item kinds stay
+`[LEAD]`. `/api/search`, `/search/history`, `/search/users`,
+`/unified/search/suggest/history` and `.../item` were not observed; they remain
+`[LEAD]` in OBSERVED-LEADS §4.5 and must not be wired.
 
 **Library and playlist mutations were request-only until 2026-11-06.** The rows
-above carry **request** contracts recovered by schema probe (section 5.9), and
-their response shapes are in §5.13. Three siblings that used to be
-"client-bundle strings only" were captured by HAR-11 and are rows in §4.10:
-`playlist/create/` (25-key playlist object), `playlist/trash/` (flat body, 204
-empty), `gen/{id}/set_metadata/` (updated clip back), and
-`gen/{id}/update_reaction_type/` (§4.5.1). `gen/trash` was exercised live on
-2026-11-06 via the trash page's restore button and answered 200. `POST
-/api/clips/delete/` answered `404`; any `DELETE` spelling other than
-`/lyrics-projects/{id}` remains unprobed. None of these may be wired on the
-strength of a neighbouring row.
+above carry **request** contracts from schema probe (§5.9), responses in §5.13.
+HAR-11 captured four former bundle-strings as §4.10 rows: `playlist/create/`,
+`playlist/trash/` (flat body, 204), `gen/{id}/set_metadata/`, and
+`gen/{id}/update_reaction_type/`. `gen/trash` answered 200 live on 2026-11-06
+via the trash page's restore button. `POST /api/clips/delete/` answered `404`;
+no `DELETE` spelling other than `/lyrics-projects/{id}` is probed. Never wire any
+of these on the strength of a neighbouring row.
 
 ### 4.6 Clips, media, rights, upload, and processing
 
@@ -927,11 +805,10 @@ strength of a neighbouring row.
 | GET | `/api/processed_clip/{pack_id}` | Bearer | Poll a processed stem; adds `vocal_audio_url` | `[T1]` HAR-11 2026-11-06; §5.14 | constant-only |
 | GET | `/api/processed_clip/{pack_id}/waveform-aggregates` | Bearer | Waveform for a processed stem | `[T1]` HAR-11 2026-11-06; §4.10 | constant-only |
 
-The direct-upload row is the only row in this document whose target is not
-fixed by the catalog: the URL and fields come from the initializer response and
-must never be hard-coded (section 2.2). HAR-11 (2026-11-06) closed the
-non-transport half: `initialize-clip` links the upload to a clip, and §5.14
-carries that link plus stem extraction and the persona built from it.
+The direct-upload row is the only target here not fixed by the catalog: URL and
+fields come from the initializer response and must never be hard-coded (§2.2).
+HAR-11 closed the non-transport half — `initialize-clip` links the upload to a
+clip (§5.14, with stem extraction and the persona built from it).
 
 ### 4.7 Persona and custom models
 
@@ -943,15 +820,15 @@ carries that link plus stem extraction and the persona built from it.
 | GET | `/api/persona/get-persona/{id}/` | Bearer | One persona | `[T1]` HAR-11 2026-11-06; §4.10 | constant-only |
 | POST | `/api/persona/create/` | Bearer | Create a persona from a clip + vocal stem + range; spends credits | `[T1]` HAR-11 2026-11-06; §5.14 | constant-only |
 
-Persona **creation** is captured now, from an uploaded vocal stem, and so is the
-voice-verification chain that gates a voice persona (§5.15). Persona edit and
-visibility are still `[LEAD]`, as is `get-followed-personas/`; the app HAR
-(2026-11-26) captured `GET /persona/get-loved-personas` with the same persona
-objects, so that read is now `[T1]` (§4.13).
+Persona **creation** (from an uploaded vocal stem) and the voice-verification
+chain that gates a voice persona are captured (§5.15). Persona edit and
+visibility stay `[LEAD]`, as does `get-followed-personas/`; the app HAR captured
+`GET /persona/get-loved-personas` with the same persona objects, so that read is
+`[T1]` (§4.13).
 
-No plan matrix, verification requirement, or per-account model limit is canonical
-without a current capture. Persona creation is captured (HAR-11, §5.14); no
-custom-model **training**, archive, or voice-clone route is.
+No plan matrix, verification requirement or per-account model limit is canonical
+without a capture. No custom-model **training**, archive or voice-clone route is
+captured.
 
 ### 4.8 Social, sharing, notifications, and following
 
@@ -966,32 +843,26 @@ custom-model **training**, archive, or voice-clone route is.
 | GET | `/api/share/stats` | Bearer | Share count/statistics | `[T1]` Burp 2026-08-25 | declared-unused |
 | POST | `/api/social/following-feed` | Bearer | Activity feed for followed accounts | `[T1]` Burp 2026-09-24; subsequent-page behavior `[VERIFY]` | declared-unused |
 
-The following feed's first page is captured; no next-page token or cursor was
-captured, so later-page behavior remains `[VERIFY]` (section 5.5). Follows and
-song-copy remain uncaptured; **share-link creation is captured** — see the
-`/api/share/link` row in section 4.5 — and comments remain uncaptured.
+The following feed's first page is captured; no cursor was, so later pages stay
+`[VERIFY]` (§5.5). Follows, song-copy and comments are uncaptured; share-link
+creation is captured (§4.5).
 
-**A static negative that contradicts client corroboration — read before trusting
-`wired` on these rows.** Two independent passes over roughly 96 client-bundle
-chunks (7.3 MB) on 2026-09-28 and again on 2026-09-30 returned **zero**
-occurrences of any `/api/notification*` route. The only `notification` strings in
-that corpus are i18n keys, plus `notification-feed-v3-enabled` and
-`notification-settings`.
+**A static negative — read before trusting `wired` here.** Two passes over ~96
+client-bundle chunks (7.3 MB), 2026-09-28 and 2026-09-30, found **zero**
+`/api/notification*` routes; the only `notification` strings are i18n keys plus
+`notification-feed-v3-enabled` and `notification-settings`.
 
-That is a **static negative, and it is not proof of removal.** The
-section 6.2 rule — absence from the current bundle is evidence of client-side
-disuse, not of server removal — applies **symmetrically**, and it is the reason
-these three rows stay `[T1]`: the 2026-08-25 and 2026-09-24 exports are real
-observed request/response pairs. Nothing here demotes them, and
-[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) may not be used to argue them away.
+That is a **static negative, not proof of removal.** The §6.2 rule — absence
+from the bundle is evidence of client-side disuse, not server removal — applies
+**symmetrically**, which is why these rows stay `[T1]`: the 2026-08-25 and
+2026-09-24 exports are real request/response pairs. Never use
+[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) to argue them away.
 
-What it does change is the **risk posture**. Three `wired` live calls now sit on
-a surface with zero current client corroboration, on a Notifications surface a
-user can open at any time. So the recorded handling is deliberate: **do not
-delete `SunoNotificationService` on a static negative, and do not present the
-surface as working.** A dead route should degrade to a visible error state, so
-the failure is diagnosable rather than an empty list that reads as "no
-notifications". One authenticated probe settles it.
+It does change **risk posture**: three `wired` live calls on a surface a user can
+open at any time with zero current client corroboration. **Do not delete
+`SunoNotificationService` on a static negative, and do not present the surface as
+working.** A dead route must degrade to a visible error state, not an empty list
+that reads as "no notifications". One authenticated probe settles it.
 
 #### 2026-10-24 — the notification surface answered as v3 on the site host (`[T1]`)
 
@@ -1002,54 +873,45 @@ GET https://suno.com/a/api/notification/v3?include_hooks=true     200  applicati
 Authorization: Bearer …      cookie: __session…      browser-token: …
 ```
 
-Two host-level facts, and they are the ones that matter:
+Two host-level facts matter:
 
-1. **The API base on that host is `/a/api`, not `/api`.** The path is
-   `suno.com/a/api/notification/v3`. Everything in section 2's path constants is
-   written relative to a base that must not itself end in `/api`; if this host
-   becomes the client's base, `API_BASE` is `https://suno.com/a/api` and the
-   constants keep their spelling.
-2. **The route is v3, and the shape is not v2's.** Response envelope:
-   `{ notified_at, notifications[], next_before_datetime_utc }` — pagination is a
-   **UTC timestamp cursor**, not an offset. Each entry carries
-   `id, notification_type, template, updated_at, is_read`, an `avatars[]` array of
-   `{image_url, action{type,url}}`, a `text[]` array of `{text, bold, action?}`
-   segments, `thumbnail_url`, `action`/`thumbnail_action` of the same
-   `{type,url}` shape, and — on follow notifications — a
+1. **The API base on that host is `/a/api`, not `/api`** — the path is
+   `suno.com/a/api/notification/v3`. Every §2 constant is written relative to a
+   base that must not itself end in `/api`; with this host, `API_BASE` is
+   `https://suno.com/a/api` and the constants keep their spelling.
+2. **The route is v3, and the shape is not v2's.** Envelope:
+   `{notified_at, notifications[], next_before_datetime_utc}` — pagination is a
+   **UTC timestamp cursor**, not an offset. Each entry: `id, notification_type,
+   template, updated_at, is_read, content_id`, `avatars[]` of
+   `{image_url, action{type,url}}`, `text[]` of `{text, bold, action?}` segments,
+   `thumbnail_url`, `action`/`thumbnail_action` of the same `{type,url}` shape,
+   and on follow notifications a
    `trailing_button{state,label,completed_label,action{type,handle}}`.
 
 **What v2 has and v3 does not:** `user_profiles`, `content_title`,
-`content_message`, `caption`, `priority`, `total_users`. The client's parser
-(`SunoNotificationService::parseResponse`) reads exactly those fields for the
-author name and the caption, so pointing it at v3 unchanged would produce
-notifications with an empty author and an empty caption — a silent
-degradation, not a crash. The replacement sources are `text[]` (the segments
-concatenate to the same sentence the v2 caption carried) and
-`avatars[0].image_url` for the picture.
+`content_message`, `caption`, `priority`, `total_users` — exactly what
+`SunoNotificationService::parseResponse` reads for the author name and caption.
+Pointing it at v3 unchanged yields notifications with an empty author and caption:
+a silent degradation, not a crash. Replacements are `text[]` (segments concatenate
+to the sentence the v2 caption carried) and `avatars[0].image_url`.
 
-**What this capture does not settle, and must not be read as settling:** the
-mutation routes. `POST /notification/v2/read` and `/clear-badge` are in the
-client bundle but were never seen on the wire in this session.
+**Not settled here:** the mutation routes. `POST /notification/v2/read` and
+`/clear-badge` are in the bundle but were never on the wire in this session.
 
 **The feed half stopped being a lead the same day.** A later session
-(2026-10-24T03:08Z) shows `POST https://suno.com/a/api/feed/v3` answering 200 with
-20 clips, `has_more: true` and an opaque `next_cursor`, and
-`POST https://suno.com/a/api/unified/library` answering 200 (§4.5). So the base
-moved **wholesale**, and section 6.2 still says the old rows are not removed:
-`studio-api-prod.suno.com/api/feed/v3` answered 200 as recently as 2026-10-21 and
-was simply no longer called.
+(2026-10-24T03:08Z) shows `POST https://suno.com/a/api/feed/v3` → 200, 20 clips,
+`has_more: true`, opaque `next_cursor`, and
+`POST https://suno.com/a/api/unified/library` → 200 (§4.5). The base moved
+**wholesale**; under §6.2 the old rows are not removed —
+`studio-api-prod.suno.com/api/feed/v3` answered 200 as late as 2026-10-21 and
+simply stopped being called.
 
-**The list moved, the counter did not.** In that session the list route is
-`/a/api/notification/v3` (25 calls) while the badge is still
-`/a/api/notification/v2/badge-count` (25 calls, values rising). `read` and
-`clear-badge` remain v2-only in the bundle. And `content_id` is present on 24 of
-25 v3 entries — the field that links a notification to its clip — which the
-shape list above should carry.
+**The list moved, the counter did not:** 25 calls to `/a/api/notification/v3`
+alongside 25 to `/a/api/notification/v2/badge-count` (values rising). `read` and
+`clear-badge` remain v2-only in the bundle.
 
-**Not recorded, deliberately:** the bearer, the `__session` cookie, the
-`browser-token`, the account id, the notification ids, and every `cdn*.suno.ai`
-URL in the body. The response was read for field names, the wrapper shape and
-the pagination key only.
+**Not recorded, deliberately:** bearer, `__session` cookie, `browser-token`,
+account id, notification ids, and every `cdn*.suno.ai` URL in the body.
 
 ### 4.9 Feature gates, app chrome, and captured analysis surfaces
 
@@ -1132,18 +994,16 @@ below answered 200 unless noted.
 
 Three corrections this capture forces on earlier sections:
 
-1. **`/api/playlist/trash/` and `/api/gen/trash` are not the same story.**
-   Playlist trash is captured here and in §5.13 with a flat body and a 204.
-   Clip trash (`/api/gen/trash`) was exercised live on 2026-11-06 via the
-   trash page's restore button and answered 200; the owner's HAR body (UI-07
-   §4.12) confirms `{"trash": false, "clip_ids": [...]}` -> `{"ids": [...],
-   "is_trashed": false}`.
-2. **A "like" is a reaction write.** No `/toggle_like` path exists in any
-   capture; `update_reaction_type` with `reaction ∈ {LIKE, DISLIKE, null}` is
-   the whole mechanism. The constant file's absent-list was corrected to match.
-3. **`gen/{id}/set_metadata/` is real.** It was on the never-probed list; the
-   site sends `{title, image_url, is_audio_upload_tos_accepted}` and gets the
-   updated clip back.
+1. **`/api/playlist/trash/` and `/api/gen/trash` differ.** Playlist trash is
+   captured here and in §5.13: flat body, 204. Clip trash was exercised live on
+   2026-11-06 from the trash page's restore button, 200; the HAR body (UI-07,
+   §4.12) shows `{"trash": false, "clip_ids": [...]}` →
+   `{"ids": [...], "is_trashed": false}`.
+2. **A "like" is a reaction write.** No `/toggle_like` exists in any capture;
+   `update_reaction_type` with `reaction ∈ {LIKE, DISLIKE, null}` is the whole
+   mechanism.
+3. **`gen/{id}/set_metadata/` is real.** Formerly never-probed: the site sends
+   `{title, image_url, is_audio_upload_tos_accepted}` and gets the updated clip.
 
 `GET /api/challenge/progress` and `/api/video_gen/*` were already reached by the
 2026-08-25 Burp corpus; this capture is the first with request bodies for the
@@ -1182,34 +1042,30 @@ Every row answered 200 unless the status column says otherwise.
 | GET | `/a/api/feature-flags` (legacy `/api` base) | **401** anonymous. Served outside `/a/api`; see §4.11 note | constant-only |
 
 **Two trash routes, two contracts.** `POST /playlist/v2/{id}/trash` returns a
-per-field result and is what this session used; `POST /playlist/trash/` in §5.13
-returns `204` and nothing else. Prefer the v2 route: a caller can tell a partial
-write from a success. `{"undo":true}` is the un-trash spelling; both directions
-were sent live on 2026-11-06 against a scratch playlist and answered 200
-(trash via the playlist page, recover via the trashed page — see §4.12).
+per-field result; `POST /playlist/trash/` (§5.13) returns `204` and nothing else.
+Prefer the v2 route — a caller can tell a partial write from a success.
+`{"undo":true}` is the un-trash spelling; both directions answered 200 live on
+2026-11-06 against a scratch playlist (§4.12).
 
 **`feature-flags` is the odd one.** The only captured request is
-`GET https://suno.com/api/feature-flags` (pre-`/a/api` base), answered `401
-{"error":"Unauthorized"}` with no credential. No `/a/api/feature-flags` request
+`GET https://suno.com/api/feature-flags` (pre-`/a/api` base) answering `401
+{"error":"Unauthorized"}` unauthenticated. No `/a/api/feature-flags` request
 exists, so the constant is absolute rather than joined to `API_BASE`.
 
-**Coverage note — every other capture on this machine was diffed, not just
-these two.** The 2026-10-14 auth-flow HARs (three files) produced no API route
-that is not already in §3.2 or §4; they add only the `/auth/session-recovery`
-page and an `OPTIONS` preflight for `/unified/homepage/explore`, which means the
-homepage/explore surface may be served under that longer path (only a preflight
-was captured, so it stays `[VERIFY]`). The 2026-10-24 network log supplied
-`/feature-flags` and `/unified/library`. `~/…/scratchpad/suno.com_me.har` from
-2026-10-31 is a **truncated** export: `jq` fails at EOF and the tail is JS
-source, so it yields no new routes and should be re-taken if it matters.
+**Coverage note — every other capture was diffed, not just these two.** The
+2026-10-14 auth-flow HARs add no API route outside §3.2/§4: only the
+`/auth/session-recovery` page and an `OPTIONS` preflight for
+`/unified/homepage/explore` (which stays `[VERIFY]` — preflight only). The
+2026-10-24 log supplied `/feature-flags` and `/unified/library`.
+`suno.com_me.har` (2026-10-31) is **truncated** — `jq` fails at EOF, the tail is
+JS source — so it yields no new routes; re-take it if it matters.
 
 ### 4.12 The 2026-11-06/07 signed-in UI capture — `[T1]`
 
-A live signed-in Chrome walk of the whole `/me` surface and the create flows —
-sidebar, tabs, trash, playlists, persona page, `Create` modes, upload chain —
-driven through a CDP-backed browser tool, with the owner's DevTools HAR
-(`~/Downloads/suno.com4.har`, ~507 MB) confirming every body below. Status 200
-unless noted.
+A live signed-in Chrome walk of the `/me` surface and the create flows — sidebar,
+tabs, trash, playlists, persona page, `Create` modes, upload chain — via a
+CDP-backed browser tool, with the owner's DevTools HAR confirming every body
+below. Status 200 unless noted.
 
 **Library tabs.** The tabs are React-server-component pages (`?_rsc=…`); their
 JSON data arrives through these:
@@ -1227,11 +1083,10 @@ JSON data arrives through these:
 | POST | `/a/api/unified/feed` | Albums tab: `{"feed_id":"library_albums","cursor":null,"page_size":12,"request_metadata":{"term":"","library_scope":"all"}}` → `{feed:{feed_id,feed_title,feed_direct_link,items:[{content_id,content_type:"album",content_item}],presentation,item_count}}`. Playlists variant sends `feed_id:"library_playlists"` + `customization:{include_synthetic:true}` |
 | POST | `/a/api/unified/homepage/explore` | `{"cursor":"3"}` — cursor-paged discover |
 
-Response shapes (owner's HAR, field names only): `listen-history` →
+Response shapes (field names only): `listen-history` →
 `{history:[{content:<song_schema>}]}`; `trashed_v2` → `{clips:[<song_schema>]}`.
-`user_hooks` / `me/liked/v2` were not in that HAR (tabs unvisited); only
-`suggested_clips` was observed. Read services for these tabs are still TODO
-(T0383 reads half) — constants exist, no caller yet.
+`user_hooks` / `me/liked/v2` were not in the HAR (tabs unvisited). Read services
+for these tabs are still TODO (T0383 reads half) — constants exist, no caller.
 
 **Clip trash / restore.** `POST /a/api/gen/trash`
 `{"trash":false,"clip_ids":[…]}` → `{"ids":[…],"is_trashed":false}`.
@@ -1245,21 +1100,21 @@ direction, same route. Wired as `ClipTrashRestore` in `SunoLibraryMutations`
 scratch playlist round-tripped back to active.
 
 **Personas.** `PUT /a/api/persona/edit-persona/{id}/`
-`{persona_id,name,description,is_public,persona_type:"vox",
-user_input_styles,vox_audio_id,vocal_start_s,vocal_end_s}` → 200 (no-op save).
+`{persona_id,name,description,is_public,persona_type:"vox",user_input_styles,
+vox_audio_id,vocal_start_s,vocal_end_s}` → 200 (no-op save).
 `GET /a/api/persona/get-persona-paginated/{id}/?page=1` lists clips using the
-voice. `POST /a/api/persona/{id}/toggle_love/` fires on a plain page load with
-no user gesture — treat it as a like/unlike echo, not telemetry. The voice
-page's Public switch is disabled server-side for this account ("no tracks
-using the voice"), so the visibility write stays uncaptured.
+voice. `POST /a/api/persona/{id}/toggle_love/` fires on a plain page load with no
+gesture — a like/unlike echo, not telemetry. The Public switch is disabled
+server-side for this account ("no tracks using the voice"), so the visibility
+write stays uncaptured.
 
 **Create modes share one generation route.** `POST /a/api/c/check`
 `{"ctype":"generation"}` → `{required:false,captcha_version:2}`.
-`POST /a/api/generate/v2-web/` carries every mode in one envelope:
-speech via `metadata.is_speech:true` (+ `backing_music`, `mv:"chirp-goose"`),
-sounds via `task:"sound"` + `mv:"chirp-hawk"` + `metadata.sound_configs.user_loop`,
-simple/agent via `task:"agentic_thinking"` + `gpt_description_prompt`.
-Speech cost 10 credits against a 2-clip-per-generation answer.
+`POST /a/api/generate/v2-web/` carries every mode: speech via
+`metadata.is_speech:true` (+ `backing_music`, `mv:"chirp-goose"`), sounds via
+`task:"sound"` + `mv:"chirp-hawk"` + `metadata.sound_configs.user_loop`,
+simple/agent via `task:"agentic_thinking"` + `gpt_description_prompt`. Speech
+cost 10 credits for a 2-clip answer.
 
 **Studio (multitrack) surface.**
 
@@ -1277,16 +1132,14 @@ Speech cost 10 credits against a 2-clip-per-generation answer.
 is_file_uploaded}` (signed S3 target); `POST /a/api/uploads/image/{id}/upload-finish/`
 → `{upload_id,moderation_status:"approved"}`.
 
-**The rejection branch is now captured too — `[T1]` 2026-11-26.** The app's
+**The rejection branch — `[T1]` 2026-11-26.** The app's
 `POST /uploads/image/{id}/upload-finish` answered `200` with
-`{upload_id, moderation_status:"rejected", moderation_reason:"nudity_sexual"}`
-for an image the server refused. So `moderation_status` has at least the two
-observed members `approved` / `rejected`, `moderation_reason` is present **only
-on the rejection**, and its observed value is a snake_case machine token rather
-than a sentence. Approval itself remains uncaptured on this route: the only
-`approved` value we hold is the web body quoted above, and a client must treat
-"not `rejected`" as unknown rather than as approval. The initializer's body on
-the app is `{"extension":"jpeg"}`, one of the same filename-extension spellings.
+`{upload_id, moderation_status:"rejected", moderation_reason:"nudity_sexual"}`.
+So `moderation_status` has at least `approved` / `rejected`, `moderation_reason`
+appears **only on a rejection**, and its value is a snake_case machine token.
+Approval stays uncaptured on this route (the only `approved` value is the web
+body above); treat "not `rejected`" as unknown, never as approval. The app's
+initializer body is `{"extension":"jpeg"}`.
 
 **Prompt suggestions (simple mode).**
 `POST /a/api/prompts/suggestions/contextual` `{signature:{has_audio_condition,
@@ -1295,61 +1148,54 @@ attached_song_count,source_genres[],image_count,has_video,has_lyrics},count:5}`
 
 **Audio upload chain corrections** (UI-07). `upload_type` also takes
 `"file_upload"`. `upload-finish/` answers `{}` — success is status-only.
-`initialize-clip/` answered `{"clip_id":…,"rights_clearance_available":false}`
-for a plain sine MP3, so **the false branch is real and observed**; the client
-must branch on it instead of treating it as an error. A 3 s file is rejected
-client-side as too short with no network call. No `uploads/audio/{id}/`
-GET-status route was observed.
+`initialize-clip/` answered `{clip_id:…, rights_clearance_available:false}` for a
+plain sine MP3, so **the false branch is real and observed**; branch on it, do
+not treat it as an error. A 3 s file is rejected client-side as too short with no
+network call. No `uploads/audio/{id}/` GET-status route was observed.
 
-**`processed_clip` status.** `GET /a/api/processed_clip/{id}` for a finished
-voice stem answered `status:"complete"` with `voice_recording_id`,
-`vocal_start_s`, `vocal_end_s`, `vocal_audio_url` — so the status vocabulary
-goes beyond `submitted`/`approved`.
+**`processed_clip` status.** `GET /a/api/processed_clip/{id}` for a finished voice
+stem answered `status:"complete"` with `voice_recording_id`, `vocal_start_s`,
+`vocal_end_s`, `vocal_audio_url` — status goes beyond `submitted`/`approved`.
 
 **`statsig/experiment/forked-onboarding`** → `{onboarding_group:"default",
 reason:"statsig_parameter_store"}` — the onboarding bucket endpoint.
 
-**Trim has no standalone route.** The sample-trim UI (00:00.0–01:00.0 handles)
-is create-form state carried into the generation body — start/end ride the same
-payload, as with `vox-stem` ranges; there is no "trim save" endpoint.
+**Trim has no standalone route.** The sample-trim handles are create-form state
+carried into the generation body, as with `vox-stem` ranges; there is no "trim
+save" endpoint.
 
-**A page-context `fetch()` to `/a/api/*` answers 401** — the bearer is attached
-by the app's own client, not cookies; console-level probes learn nothing.
-`feature-flags` is unreachable from the browser too (the app never calls it;
-`statsig` is the gate store). `v2/integrations` needs a real MCP link and no
-Integrations surface exists in this account's UI.
+**A page-context `fetch()` to `/a/api/*` answers 401** — the app's own client
+attaches the bearer, not cookies, so console probes learn nothing.
+`feature-flags` is unreachable from the browser too (`statsig` is the gate
+store); `v2/integrations` needs a real MCP link.
 
 **Environment tiers.** The bundle picks its Datadog env by which base is
 allowed: `studio-api-prod.suno.com` = prod, `studio-api-staging.suno.com` =
-staging. The current browser surface has moved to `suno.com/a/api`; a
-`studio-api.prod.suno.com/api/forbidden.webm` asset fetch also appears (legacy
-prod asset host).
+staging. A `studio-api.prod.suno.com/api/forbidden.webm` fetch also appears
+(legacy prod asset host).
 
 ### 4.13 The 2026-11-26 mobile-app HAR — `[T1]`
 
-Our own capture of the **iOS app** (`Suno/534`, client header
-`iOS 1.98.0-534`), signed in as the account owner. Call it "app HAR". Every
-row below answered `200`, `201`, or `202` unless the table says otherwise, and
-every body quoted is the app's own.
+Our own capture of the **iOS app** (`Suno/534`, header `iOS 1.98.0-534`), signed
+in as the owner. Call it "app HAR". Every row answered `200`, `201` or `202`
+unless the table says otherwise; every quoted body is the app's own.
 
-**Three shape facts come before any row**, and each one explains why this
-section does not re-spell a route the web captures already hold:
+**Three shape facts precede any row**, each explaining why no route is re-spelt
+here:
 
-1. **The host and prefix did not move.** The app calls
+1. **Host and prefix did not move.** The app calls
    `https://studio-api-prod.suno.com/api/…` — the old base — not
-   `suno.com/a/api`. The app is a second live consumer of the alias (section
-   2.1, T0336), and its paths are the pre-2026-10-24 spelling.
-2. **Most app paths omit the trailing slash** the web client sends:
-   `/billing/info`, `/playlist/create`, `/persona/get-personas`,
-   `/gen/{id}/aligned_lyrics/v2`, `/uploads/image`. Both spellings answered on
-   their own capture, so neither is "the" spelling and neither may be tidied
-   into the other (section 2.2).
-3. **The app sends no browser headers at all** — no `Origin`, `Referer`,
-   `Browser-Token`, or `Device-Id`. It sends `session-id` (a 64-hex **header**,
-   not a cookie), `X-Suno-Client`, `X-Suno-Timezone`, `X-Suno-Region`,
-   `anonymous-id`, and `Authorization: Bearer`. That set is the app's; its
-   absence from this client is not a defect, and none of these values may be
-   reproduced.
+   `suno.com/a/api`. It is a second live consumer of the alias (§2.1, T0336)
+   using pre-2026-10-24 spellings.
+2. **Most app paths omit the trailing slash**: `/billing/info`,
+   `/playlist/create`, `/persona/get-personas`, `/gen/{id}/aligned_lyrics/v2`,
+   `/uploads/image`. Both spellings answered in their own capture; neither may
+   be tidied into the other (§2.2).
+3. **The app sends no browser headers** — no `Origin`, `Referer`,
+   `Browser-Token`, `Device-Id`. It sends `session-id` (a 64-hex **header**, not
+   a cookie), `X-Suno-Client`, `X-Suno-Timezone`, `X-Suno-Region`, `anonymous-id`
+   and `Authorization: Bearer`. Their absence from this client is not a defect;
+   none of these values may be reproduced.
 
 #### Session, lyrics, prompts, chrome
 
@@ -1395,25 +1241,22 @@ section does not re-spell a route the web captures already hold:
 
 **Two corrections this capture forces on earlier sections.**
 
-1. **`visual/models` is not permanently 403.** Section 4.11 recorded
-   `403 feature_disabled` and section 5.15 told a reader to "record the 403, do
-   not fix it". That was right about the gate and wrong about the route's
-   reachability: the same account answered `200` with the whole matrix three
-   weeks later. A 403 there is an **account/feature gate**, exactly as recorded
-   — but the body exists, so "Visuals aren't available" must not be described as
-   "there is no Visuals API".
-2. **Aligned lyrics keep their section markers inside the first word.**
-   The captured `aligned_words[]` entries carry the line break and the bracket
-   tag on the word that opens a section (`"[Verse 1]\nGet "` followed by
-   `"me "`). A timing consumer that assumes `word` is a bare token will render
-   the section tag as a lyric and mis-time it; strip a leading `[…]` and
-   surrounding whitespace at the boundary rather than inside every word.
+1. **`visual/models` is not permanently 403.** §4.11 recorded
+   `403 feature_disabled` and §5.15 said "record the 403, do not fix it" — right
+   about the gate, wrong about reachability: the same account answered `200` with
+   the whole matrix three weeks later. The 403 is an **account/feature gate**, so
+   "Visuals aren't available" must never be described as "there is no Visuals
+   API".
+2. **Aligned lyrics keep section markers inside the first word.** The captured
+   `aligned_words[]` carry the line break and bracket tag on the word opening a
+   section (`"[Verse 1]\nGet "` then `"me "`). A consumer assuming `word` is a
+   bare token renders the tag as a lyric and mis-times it; strip a leading `[…]`
+   and boundary whitespace, not inside every word.
 
-**Not recorded, deliberately:** the bearer, the `__session`/`__client`
-cookies, the App Attest assertion/nonce/key id, `anonymous-id`, `session-id`,
-`device_id`, the account id, both clips' ids, the lyrics id, the persona ids,
-and every `cdn*.suno.ai` URL in the bodies. The bodies were read for field
-names, the envelope wrapper, statuses, and counts only.
+**Not recorded, deliberately:** bearer, `__session`/`__client` cookies, the App
+Attest assertion/nonce/key id, `anonymous-id`, `session-id`, `device_id`, the
+account id, clip/lyrics/persona ids, and every `cdn*.suno.ai` URL. Bodies were
+read for field names, envelope shape, statuses and counts only.
 
 ## 5. Capture-backed contracts
 
@@ -1425,9 +1268,9 @@ names, the envelope wrapper, statuses, and counts only.
 GET /v1/client
 ```
 
-The 2026-08-25 variant appended `__clerk_api_version` and
-`_clerk_js_version` query keys; the 2026-09-24 request did not. Treat query
-requiredness as point-in-time rather than synthesizing one request for both.
+The 2026-08-25 variant appended `__clerk_api_version` and `_clerk_js_version`
+query keys; the 2026-09-24 request did not. Query requiredness is point-in-time;
+never synthesize one request for both.
 
 Relevant captured response structure, with values omitted:
 
@@ -1490,28 +1333,23 @@ Content-Type: application/x-www-form-urlencoded
 captcha_token=<redacted>&captcha_widget_type=invisible&captcha_action=heartbeat
 ```
 
-The observed calls were spread roughly 1–8 minutes apart with no other traffic
-between them. Its purpose is a **captcha-gated Clerk session heartbeat**, which
-three independent observations agree on: the form field is literally
-`captcha_action=heartbeat`; the instance's `display_config` carries
-`captcha_heartbeat: true` with `captcha_provider: turnstile` (section 3.4); and
-the call cadence is periodic keepalive traffic.
+The calls were spread roughly 1–8 minutes apart with no other traffic between
+them: a **captcha-gated Clerk session heartbeat**, which three observations
+agree on — the field is literally `captcha_action=heartbeat`, the instance's
+`display_config` carries `captcha_heartbeat: true` with
+`captcha_provider: turnstile` (§3.4), and the cadence is periodic keepalive.
 
-`204 No Content` with no response body settles the safety question
-independently of any prose: **this route cannot return a bearer, so it cannot
-be a refresh route or a generic "verify bearer" call.** Keep the earlier
-caution and treat it as proven rather than merely prudent: do not repurpose it
-as a generic preflight, do not branch on `204` as success for anything else, and
-do not synthesize a heartbeat request to keep a session alive. It stays
-`not-in-code` (section 3.2) — captured, understood, deliberately not called.
+`204 No Content` settles the safety question: **this route cannot return a
+bearer, so it is not a refresh route or a generic "verify bearer" call.** Never
+repurpose it as a preflight, never branch on its `204` as success for anything
+else, never synthesize a heartbeat to keep a session alive. It stays
+`not-in-code` (§3.2) — captured, understood, deliberately not called.
 
-The captcha it carries is the Clerk-auth Turnstile system, not the `suno.com`
-web sign-in hCaptcha and not the generation captcha; all three are separated in
-section 3.4.
+Its captcha is the Clerk-auth Turnstile system, not the web sign-in hCaptcha and
+not the generation captcha (§3.4).
 
-`/v1/verify` is a **different route**. Nothing in this resolution says anything
-about it: it remains unobserved with its own `[VERIFY]` conflict-register entry.
-Do not merge, alias, or cross-promote the two.
+`/v1/verify` is a **different route**: unobserved, with its own `[VERIFY]`
+conflict entry. Never merge or alias the two.
 
 ### 5.2 `POST /api/feed/v3` contract
 
@@ -1565,22 +1403,18 @@ keys were `cursor`, `limit`, and `filters`:
 
 Contract rules:
 
-- The eight flag fields are JSON **strings** with observed values `True` or
-  `False`, not JSON booleans.
-- `cover`, `fromStudioProject`, `persona`, `stem`, `user`, and `workspace` use
-  presence objects; captured identifier fields are optional. Do not replace
+- The eight flag fields are JSON **strings** `"True"`/`"False"`, not booleans.
+- `cover`, `fromStudioProject`, `persona`, `stem`, `user`, `workspace` are
+  presence objects; captured identifier fields are optional. Never replace
   presence semantics with booleans.
-- `ids` carries a presence string and `clipIds[]` when clip identifiers are
-  present. Identifiers remain opaque and are not reproduced here.
-- Captured `sort.sortBy` values included `created_at` and `upvote_count`;
-  captured direction values included `asc` and `desc`. This is an observed set,
-  not an exhaustive enum.
-- First-page cursor is `null`. Later pages put the prior response's opaque
-  `next_cursor` under request key `cursor`; never send `next_cursor` as the
-  request key.
-- **`searchText` was not observed in any reviewed feed request.** Server-side
-  search remains unimplemented/unverified; do not add it from old prose, UI
-  behavior, or a client parameter alone.
+- `ids` carries a presence string and `clipIds[]` when ids are present; ids stay
+  opaque and unreproduced.
+- Captured `sort.sortBy` values: `created_at`, `upvote_count`; directions `asc`,
+  `desc`. An observed set, not an exhaustive enum.
+- First-page cursor is `null`. Later pages put the prior `next_cursor` under
+  request key `cursor`; never send `next_cursor` as the key.
+- **`searchText` was not in any reviewed feed request.** Server-side search stays
+  unverified; never add it from prose, UI behaviour or a client parameter.
 
 **Response shape — `[T1]`**
 
@@ -1640,9 +1474,8 @@ sentinel is **non-playable**, not a successful media URL. Select a playable item
 from `media_urls[]` by captured content type/delivery; never use a
 construct-from-ID CDN fallback.
 
-**What the 2026-09-30 recon observed, and why it matters — `[T1]`.** Across two
-authenticated captured feed bodies there are **40 `media_urls[]` entries with zero
-exceptions**:
+**What the 2026-09-30 recon observed — `[T1]`.** Two authenticated feed bodies
+hold **40 `media_urls[]` entries with zero exceptions**:
 
 | Field | Observed value | n / 40 |
 |---|---|---|
@@ -1651,79 +1484,57 @@ exceptions**:
 | `delivery` | `progressive` | 40 |
 | `encoding` | `1.0.0` | 40 |
 
-`mp3` occurs **zero** times in those bodies, and `audiopipe.suno.ai` occurs
-**zero** times anywhere in that corpus's captures. The app HAR (2026-11-26,
-§4.13) is a **third corpus and agrees on both**: its `media_urls[]` entries are
-`m4a-opus` / `progressive` / `encoding "1.0.0"` on the same CloudFront host, and
-its legacy `audio_url` is the same `/api/forbidden` sentinel — a sentinel served
-from the API host itself, which is a second reason never to treat a non-empty
-`audio_url` as playable. Two distinctions matter and
-neither is a demotion:
+`mp3` occurs **zero** times in those bodies, and `audiopipe.suno.ai` **zero**
+times anywhere in that corpus. The app HAR (2026-11-26, §4.13) is a **third
+corpus agreeing on both**: `m4a-opus` / `progressive` / `encoding "1.0.0"` on the
+same CloudFront host, with the legacy `audio_url` again the `/api/forbidden`
+sentinel served from the API host — a second reason never to read a non-empty
+`audio_url` as playable. Two distinctions matter, neither a demotion:
 
-- **Corpus, not host, is the axis.** The `audiopipe.suno.ai` rows and the
-  `mp3`/`webm-opus`-over-`streaming` values above are `[T1]` from the **2026-09-24
-  Burp corpus**. The 40-entry observation is from the **2026-09-30 recon**. Two
-  captures of different accounts at different times disagree about which
-  progressive form is served, and a client must handle both. Neither `[T1]` is
-  deleted by the other; the recon simply makes clear which one is the *observed
-  default* and which is a real-but-less-common branch.
-- **A bundle string is not a capture.** `audiopipe.suno.ai` does appear in the
-  recon corpus — but only inside client-bundle literals: a hostname regex that
-  also matches an `audiopipe-dev` variant, and a **constructed** URL template.
-  That is `[LEAD]` under section 1.1 and is precisely the
-  construct-from-ID fallback the paragraph above forbids.
+- **Corpus is the axis, not host.** The `audiopipe.suno.ai` rows and the
+  `mp3`/`webm-opus`-over-`streaming` values are `[T1]` from the **2026-09-24
+  Burp corpus**; the 40-entry observation is the **2026-09-30 recon**. Two
+  accounts, two times, two served forms — a client handles both. Neither `[T1]`
+  deletes the other; the recon only shows which is the observed default.
+- **A bundle string is not a capture.** `audiopipe.suno.ai` appears in the recon
+  only as bundle literals — a hostname regex that also matches `audiopipe-dev`,
+  and a **constructed** URL template. That is `[LEAD]` (§1.1) and exactly the
+  construct-from-ID fallback forbidden above.
 
-**`media_urls[]` is playback; downloading is a separate contract we have not
-captured.** The table above originally read "this array is the
-playback/**download** authority". That characterization is withdrawn. What the
-captures actually establish is narrower:
+**`media_urls[]` is playback; downloading is a separate, uncaptured contract.**
+The earlier "playback/**download** authority" wording is withdrawn. Established:
 
-- `media_urls[]` is **captured** as a shape, and its observed contents are a
-  progressive `m4a-opus` variant on the CloudFront host. That is `[T1]`.
-- `mp3` is **zero occurrences in 40 of 40** observed entries in the 2026-09-30
-  corpus. A client that selects an `mp3` entry out of `media_urls[]` selects
-  against an observed-empty set.
-- The 2026-09-24 corpus separately showed legacy `audio_url` carrying the
-  `/api/forbidden` sentinel.
-- **Superseded 2026-10-22:** an entry *is* transferable, and the transfer is
-  captured. The feed's own URL was fetched, and the body came back
-  `Content-Type: audio/mp4`, `Accept-Ranges: bytes`, **encrypted**; a
-  content-rights call and an AES-128-CTR decrypt turned it into a plain
-  `audio/mp4` file (section 5.11). The array is therefore a usable media
-  source *once the body is decrypted* -- which is the whole of what was
-  missing, and it was never a download-preparation route.
+- `media_urls[]` is captured as a shape whose contents are the progressive
+  `m4a-opus` variant on the CloudFront host — `[T1]`.
+- `mp3` is **zero of 40** observed entries (2026-09-30), so selecting an `mp3`
+  entry selects against an observed-empty set.
+- The 2026-09-24 corpus separately showed legacy `audio_url` carrying
+  `/api/forbidden`.
+- **Superseded 2026-10-22:** an entry *is* transferable. The feed's URL fetched
+  back `Content-Type: audio/mp4`, `Accept-Ranges: bytes`, **encrypted**; a
+  content-rights call plus AES-128-CTR decrypt produced a plain `audio/mp4`
+  (§5.11). The array is a usable media source *once decrypted* — never a
+  download-preparation route.
 
-A download-preparation route family is registered as `[LEAD]` in
-[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) section 4.6 and summarized in
-[`THIRD-PARTY-IMPLEMENTATIONS.md`](THIRD-PARTY-IMPLEMENTATIONS.md). It is
-**not** in section 4 of this document, because we have not captured it. Its
-existence is a capture target; its shape, its host, and the host its returned
-signed URL points at are all unknown to us.
+A download-preparation family is `[LEAD]` in
+[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) §4.6 and
+[`THIRD-PARTY-IMPLEMENTATIONS.md`](THIRD-PARTY-IMPLEMENTATIONS.md); it is absent
+from §4 here because it is uncaptured. Its shape, host, and the host its signed
+URL points at are unknown. **Never treat a captured media URL as a download
+contract, and never add a host to `src/suno/CapturedHosts.cpp` on the strength of
+a signed URL this repository has not seen returned.**
 
-The practical consequence is a standing one: **do not treat any captured media
-URL as a download contract, and do not add a host to
-`src/suno/CapturedHosts.cpp` on the strength of a signed URL this repository
-has never seen returned.**
+**Client consequence (superseded 2026-10-22).** The download/playback layer once
+selected only `content_type == "mp3"` on the `audiopipe.suno.ai` streaming
+origin, which rejected **100%** of observed media: clips resolved to nothing and
+play buttons did nothing. The fix was to capture the form and use it, never to
+widen a bundle selector. Current rule: an entry whose body decrypts to a
+recognised container is usable; anything else is refused **with a reason**.
 
-**Direct consequence for the client, recorded here so it is not rediscovered as
-a bug -- and then superseded on 2026-10-22.** The download/playback layer
-selected an entry only when `content_type == "mp3"` **and** the host was the
-`audiopipe.suno.ai` streaming origin. Against the observed corpus that filter
-rejected **100%** of media URLs, so a captured clip resolved to nothing and the
-play buttons did nothing. The fix was never "widen the set from a bundle
-selector"; it was **capture the form and use it**, and the 2026-10-22 capture
-did that (section 5.11). The client's rule is now: an entry whose body can be
-decrypted and whose plaintext is a container the client recognises is usable;
-anything else is refused **with a reason**. The old refusal reason ("no
-playable media") was true and useless -- it named a predicate, not a cause.
-
-The constructed fallbacks `cdn1.suno.ai/{clip_id}.mp3` and
-`d2lwuy8qc234o3.cloudfront.net/1/clip/{clip_id}.m4a` remain `[LEAD]` and are not
-part of the captured media contract. **Note the shape, not the status:** the
-2026-10-22 feed entries carry exactly that second path shape -- but they carry
-it because the *server* put it there, which is a different fact from building
-it from the clip id. Constructing it stays forbidden; reading it off the feed
-is the captured contract.
+Constructed fallbacks `cdn1.suno.ai/{clip_id}.mp3` and
+`d2lwuy8qc234o3.cloudfront.net/1/clip/{clip_id}.m4a` remain `[LEAD]`. The
+2026-10-22 entries carry the second path shape because the *server* put it there;
+constructing it stays forbidden, reading it off the feed is the contract.
 
 ### 5.4 Captured generation and polling behavior
 
@@ -1755,35 +1566,29 @@ Turnstile** (section 3.4). It is the same provider as Clerk authentication and a
 the three surfaces stay separated there. A token from either of those two is not
 evidence about this route.
 
-**What `required: false` does and does not establish.** It is the answer that
-one account received on one call. The consistent reading is a per-account trust
-threshold, and that is exactly as far as it goes:
+**What `required: false` establishes — and does not.** One account, one call; the
+consistent reading is a per-account trust threshold, and no further:
 
-- It is **not** universal. A different account, a different tier, or a changed
-  trust state can receive `true` from the same route with the same body.
-- It is **not** durable. It is not cached, not sticky, and not a capability.
-- It is **not** permission. Nothing here authorizes solving, replaying, routing
-  around, or automatically obtaining a captcha token. That is a
-  terms-of-service decision reserved to the user; a client must treat
-  `required: true` as an ordinary handled branch, not as an obstacle to defeat.
-- Generation submission therefore remains intentionally **not** wired
-  (section 1.4). This section removes the uncertainty about *which* captcha
-  guards the route; it does not remove the gate.
+- **Not universal.** Another account, tier or trust state can get `true` from the
+  same route with the same body.
+- **Not durable.** Not cached, not sticky, not a capability.
+- **Not permission.** Nothing authorizes solving, replaying, routing around or
+  auto-obtaining a token. That is the user's terms-of-service decision; a client
+  treats `required: true` as an ordinary handled branch, not an obstacle.
+- Generation submission stays **not** wired (§1.4): this section identifies
+  *which* captcha guards the route, it does not remove the gate.
 
-Do not assume captcha is required for every account/request: call the captured
-flow and handle both decisions.
+Never assume captcha is required: call the captured flow and handle both answers.
 
-**The app's submission route is a different route behind a different gate —
-`[T1]` 2026-11-26.** The mobile client posts `POST /api/generate/v2` (not
-`v2-web/`) with `Suno-AppAttest-Platform`, `Suno-AppAttest-Assertion`,
-`Suno-AppAttest-Nonce`, and `Suno-AppAttest-Key-Id`, after taking a nonce from
-`POST /api/device_attestation/nonce` (§5.16). The batch envelope it answers is
-the same one the web route answers (`id`, `clips[]`, `batch_size`, `status`,
-`created_at`), with `status: "running"` and two clips on a `batch_size: 2`. That
-does **not** make the two routes interchangeable: the assertion is
-hardware-backed and registered with Apple against that app's bundle id, so a
-desktop cannot mint one, and the app's route is not a way around the web
-captcha. Generation submission stays not wired, now for both captured routes.
+**The app's route is a different route behind a different gate — `[T1]`
+2026-11-26.** The mobile client posts `POST /api/generate/v2` (not `v2-web/`)
+with `Suno-AppAttest-Platform/-Assertion/-Nonce/-Key-Id`, after taking a nonce
+from `POST /api/device_attestation/nonce` (§5.16). Same batch envelope as the web
+route (`id`, `clips[]`, `batch_size`, `status`, `created_at`), answering
+`status: "running"` with two clips. Not interchangeable: the assertion is
+hardware-backed and registered with Apple against that bundle id, so a desktop
+cannot mint one and the app route never bypasses the web captcha. Generation
+submission stays unwired for both captured routes.
 
 **Generation submission — `[T1]`**
 
@@ -1793,15 +1598,14 @@ metadata, cover/continue/artist/persona references, a client transaction ID,
 and lyrics-project linkage. The captured response contained a batch `id`,
 `clips[]`, batch/model/status metadata, creation time, and batch size.
 
-Those exact request and response keys are capture-backed for the captured run,
-but this master intentionally does **not** turn them into a universal required
-schema. In particular:
+Those keys are capture-backed for that run only; they are deliberately **not** a
+universal required schema:
 
 - Model identifiers and availability are runtime data.
 - Cover/continue/artist/persona fields are conditional.
-- Client metadata is web-client state, not a stable public API requirement.
-- The observed response used `id` and `clips[]`; older prose claiming a
-  mandatory `task_id` is not canonical.
+- Client metadata is web-client state, not an API requirement.
+- The response used `id` and `clips[]`; older prose claiming a mandatory
+  `task_id` is not canonical.
 
 **Completion polling — `[T1]` behavior, not a fixed `/api/gen/{id}` contract**
 
@@ -1828,11 +1632,9 @@ No polling was observed for that call.
 `before_datetime_utc` (string), and returned a 200 object containing a `status`
 string. The capture does not establish a complete status enum.
 
-All three notification routes remain `[T1]` on capture, and carry a **static
-negative** against them from the 2026-09-28/30 recon: zero `/api/notification*`
-routes anywhere in ~96 client-bundle chunks. That negative is recorded in full,
-including why it does **not** demote the rows, in section 4.8. Do not resolve the
-disagreement by deleting the surface.
+All three routes stay `[T1]` on capture despite the 2026-09-28/30 recon's
+**static negative** (zero `/api/notification*` in ~96 bundle chunks); §4.8 records
+why that demotes nothing. Never resolve the disagreement by deleting the surface.
 
 **Following feed — `[T1]` route, `[VERIFY]` subsequent-page behavior**
 
@@ -1901,13 +1703,11 @@ object in both captures; the clip id comes from `initialize-clip`, not from
 
 ### 5.8 Routes whose detailed schemas remain uncaptured
 
-The request/response split is the axis here, and it is not cosmetic. A recovered
-**request** contract tells a client what to send; it says nothing about what
-comes back. Two families are therefore listed separately.
+A recovered **request** contract says what to send, nothing about what comes back.
+Hence two families:
 
-**Request contract captured, response contract not captured** — writable, but a
-client has no documented success shape to parse and no documented failure
-envelope:
+**Request captured, response not** — writable, with no documented success or
+failure envelope:
 
 - Library and playlist mutations — see section 5.9 for the recovered request
   set; **responses are captured since 2026-10-26 in §5.13**, so this family is
@@ -1933,20 +1733,17 @@ envelope:
 - Orpheus chat/history/model contracts
 - Validation/error envelopes generally (section 6)
 
-For these families, capture the request and response before writing a client.
-The lead inventory that still claims them is in
-[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md).
+Capture request and response before writing a client for either family; the lead
+inventory is in [`OBSERVED-LEADS.md`](OBSERVED-LEADS.md).
 
 ### 5.9 Recovered library and playlist mutation request contracts — `[T1]` (request side)
 
-**Response shapes for the library/playlist subset are now captured too — §5.13.**
-The 2026-09-30 recon probed the write surface by sending an empty object to each
-write route and re-sending with deliberately wrong-typed values. The server's own
-validation error names every required field, its expected type, and — for enums —
-the complete allowed member list. **Nothing was created**: every payload was
-rejected by the validator or by a lookup on a non-existent identifier. Sixty-four
-write endpoints were probed this way; the library- and playlist-facing subset is
-recorded here because it closes a standing gap.
+**Response shapes for this subset are in §5.13.** The 2026-09-30 recon sent an
+empty object to each write route, then wrong-typed values; the validation error
+names every required field, its type and — for enums — the full member list.
+**Nothing was created**: each payload was rejected by the validator or by a
+lookup on a non-existent id. 64 write endpoints were probed; the library and
+playlist subset is recorded here.
 
 | Method | Path | Required request fields | Server-side rule not expressible in the schema |
 |---|---|---|---|
@@ -1962,78 +1759,62 @@ recorded here because it closes a standing gap.
 | POST | `/api/playlist/v2/{id}/tracks/remove` | `clip_ids: array` | **1–100 items.** |
 | POST | `/api/playlist/v2/{id}/tracks/reorder-by-index` | `positions: array` | — |
 
-Four rules govern how far these may be taken:
+Four rules bound them:
 
-- **Bodies are flat.** The error's `loc` chain is a manufactured projection;
-  see section 1.5. Every field above is a top-level key.
-- **A required-field list is a minimum, not a maximum.** It is what the server
-  rejected a request for. Unlisted optional fields may exist.
-- **A `4xx` seen during probing is not a response contract.** The only response
-  facts here are the *rejections*; no success body was observed for any route in
-  this table.
+- **Bodies are flat.** The error's `loc` chain is manufactured (§1.5); every
+  field above is a top-level key.
+- **A required-field list is a minimum, not a maximum** — it is what the server
+  rejected for. Unlisted optional fields may exist.
+- **A probe `4xx` is not a response contract.** The only response facts here are
+  rejections; no success body was observed.
 - **Neighbouring routes are not covered.** `POST /api/playlist/create/`,
-  `POST /api/playlist/trash/`, `POST /api/gen/{gen_id}/set_metadata/` and
-  `POST /api/gen/{gen_id}/update_reaction_type/` are rows in §4.10 (HAR-11).
-  `POST /api/gen/trash` answered 200 on a restore-to-library click on
-  2026-11-06 (§4.12): existence `[T1]`, request body confirmed from the HAR
-  (`{"trash","clip_ids"}`).
-  `POST /api/clips/delete/` was exercised and answered `404`. No `DELETE` on
-  any route was probed at all, so a `DELETE`
-  spelling of any of these is entirely unproved. Existence, contract, and
-  entitlement remain three independent axes (section 1.1) — a captured request
-  field is not evidence that the account may perform the action.
+  `/api/playlist/trash/`, `/api/gen/{gen_id}/set_metadata/` and
+  `/api/gen/{gen_id}/update_reaction_type/` are §4.10 rows.
+  `POST /api/gen/trash` answered 200 on a restore click (2026-11-06, §4.12):
+  existence `[T1]`, body from the HAR (`{trash, clip_ids}`). `POST
+  /api/clips/delete/` answered `404`; no `DELETE` on any route was probed, so a
+  `DELETE` spelling is unproved. Existence, contract and entitlement are three
+  independent axes (§1.1) — a captured field is not permission to act.
 
 ### 5.10 Known surfaces that are deliberately excluded
 
-Recorded so a future session does not read absence as an oversight. Each is
-captured-as-a-route or known-to-exist and **not implemented on purpose**. Adding
-any of them is a product decision, not a missing feature.
+Recorded so absence is not read as oversight. Each exists and is **not
+implemented on purpose**; adding one is a product decision.
 
 **Money-moving billing mutations.** `cancel-sub`, `cancel-sub/undo`,
 `change-plan`, `change-plan/preview`, `pause-sub`, `unpause-sub`,
-`accept-sub-coupon`, and `auto-reload/enable|disable` were each confirmed
-POST-only (`405` on `GET`/`OPTIONS`) and their bodies were deliberately not
-probed. They are excluded because a desktop client that can cancel a
-subscription, change a plan, or apply a coupon is a support burden and a
-terms-of-service surface, permanently. The read-only billing surface in section
-4.1 stays.
+`accept-sub-coupon`, `auto-reload/enable|disable` — each confirmed POST-only
+(`405` on `GET`/`OPTIONS`), bodies deliberately unprobed. A desktop client that
+can cancel, re-plan or discount a subscription is a permanent support and ToS
+burden. The §4.1 read-only surface stays.
 
-**Legal and privacy consent writes.** `PUT /api/privacy/data-sharing-consent`
-and `POST /api/user/vip_program_acceptance` write consent records on the user's
-behalf. Both are route strings that were not probed. A third-party client that
-can record a user's consent to data sharing or to a programme's terms carries
-consequences its author cannot discharge, so neither belongs here regardless of
-availability.
+**Legal and privacy consent writes.** `PUT /api/privacy/data-sharing-consent`,
+`POST /api/user/vip_program_acceptance` write consent records on the user's
+behalf; unprobed route strings. A third-party client able to record consent
+carries consequences its author cannot discharge.
 
-Knowing the request body does not change that, and the 2026-09 bundle corpus
-makes the point sharply: it shows `POST /api/user/vip_program_acceptance` with a
-body of `{accepted: <bool>}`, and reads `accepted_vip_program_tos` and
-`data_sharing_consent` off the user object. **The route is easy to call and
-still excluded.** That is recorded here so the exclusion reads as a decision
-rather than an omission — the contract is `[LEAD]`-visible, the probe was never
-run, and no body belongs in a third-party client's consent record.
+The 2026-09 corpus shows the body (`{accepted: <bool>}`) and reads
+`accepted_vip_program_tos` / `data_sharing_consent` off the user object. **Easy
+to call, still excluded** — the contract is `[LEAD]`-visible, the probe was
+never run, and no body belongs in a third-party consent record.
 
-**Contest clip downloads.** The server flag
-`remix-contest-disable-downloads` is live in production. Contest clips are
-download-restricted server-side; downloading one would be circumventing a
-server-enforced restriction, so no download path may be built for contest
-content.
+**Contest clip downloads.** `remix-contest-disable-downloads` is live in
+production; contest clips are download-restricted server-side, so no download
+path may be built for them.
 
-**Staff backoffice.** The `/b-side/*` surface (84 routes, including an
-impersonation route) is absent from both the deployed page set and the API
-surface — authorization by non-deployment. It is responsible-disclosure material,
-never a surface to build on.
+**Staff backoffice.** `/b-side/*` (84 routes incl. impersonation) is in neither
+the deployed page set nor the API surface — authorization by non-deployment.
+Responsible-disclosure material, never a surface to build on.
 
-For all of the above: existence was observed, contract was not, entitlement is
-not ours to grant, and the correct client behaviour is to leave the switch off.
+For all of the above: existence observed, contract not, entitlement not ours to
+grant — leave the switch off.
 
 ### 5.11 Content-rights (mango) response schema and the encrypted media form -- `[T1]` 2026-10-22
 
-`POST /api/mango/rights` was in the catalog since the 2026-08-25 Burp corpus
-(section 4.6) with the note that its payload "is sensitive and not reproduced
-here", and it was never implemented. The 2026-10-22 capture is the first to
-reproduce the shape *and* to use it. It was taken **anonymously**: no
-`Authorization`, no cookie, no `Device-Id`.
+`POST /api/mango/rights` has been catalogued since the 2026-08-25 Burp corpus
+(§4.6) with its payload unreproduced. The 2026-10-22 capture is the first to show
+the shape *and* use it, and was taken **anonymously**: no `Authorization`, no
+cookie, no `Device-Id`.
 
 **Request** (`https://studio-api-prod.suno.com`, section 2.1):
 
@@ -2052,67 +1833,57 @@ observation.
 | `iv` | base64, 60 chars (44 bytes) | AES-GCM-wrapped **CTR counter** |
 | `glt` | string, 197 chars | guest license token -- the anonymous session's key material |
 
-Each wrapped blob is `12-byte GCM nonce || 16-byte ciphertext || 16-byte tag`,
-so the plaintext is 16 bytes: an **AES-128** content key and a 16-byte counter
-block. No expiry field, no key id, no algorithm field -- the shape is fixed.
+Each blob is `12-byte GCM nonce || 16-byte ciphertext || 16-byte tag`, so the
+plaintext is 16 bytes: an **AES-128** content key and a 16-byte counter block. No
+expiry, key id or algorithm field — the shape is fixed.
 
-**The unwrap, as the server's own client performs it.** The wrapping key is
-`SHA-256` of the session token: the bearer when the request is authenticated,
-and otherwise the response's own `glt`. The wrapped blob is then AES-GCM
-decrypted with a 12-byte nonce (the blob's first 12 bytes) and **AAD = the
-`content_id` string**. A wrong token, a wrong clip id, or a wrong blob is a
-GCM **authentication failure** -- there is no wrong-but-decryptable output, so
-this step is a *verification*, not a guess. That is what makes the anonymous
-path safe to implement: the server cannot be asked for a key we cannot prove.
+**The unwrap, as the server's client does it.** Wrapping key is `SHA-256` of the
+session token (the bearer when authenticated, otherwise the response's `glt`);
+AES-GCM with a 12-byte nonce (the blob's first 12 bytes) and **AAD = the
+`content_id` string**. A wrong token, clip id or blob is a GCM **authentication
+failure** — no wrong-but-decryptable output, so this step *verifies*. That is
+what makes the anonymous path safe: the server cannot be asked for a key we
+cannot prove.
 
-**The media form.** The `media_urls[]` entry that carries `encoding` points at
-the CloudFront progressive host, and that body is **encrypted**:
-`Content-Type: audio/mp4`, `Accept-Ranges: bytes`, and the first bytes are
-high-entropy rather than a container header. Decrypting it with the unwrapped
-key and counter (AES-128-**CTR**, 128-bit big-endian counter, incremented per
-16-byte block) yields a plain MP4 beginning `ftypisom` -- i.e. the encrypted
-body *is* the `audio/mp4` file, and the container is not itself encrypted
-(there is no CENC `encv`/`sinf` box, and the whole file is one CTR stream, so
-a byte-range request is decryptable from any 16-byte-aligned offset).
+**The media form.** The `media_urls[]` entry carrying `encoding` points at the
+CloudFront progressive host and its body is **encrypted**: `Content-Type:
+audio/mp4`, `Accept-Ranges: bytes`, first bytes high-entropy rather than a
+container header. Decrypting with the unwrapped key and counter (AES-128-**CTR**,
+128-bit big-endian counter, per 16-byte block) yields an MP4 starting
+`ftypisom` — the encrypted body *is* the `audio/mp4` file, the container itself is
+not encrypted (no CENC `encv`/`sinf` box, one CTR stream, so any
+16-byte-aligned byte range decrypts).
 
-Observed on 2026-10-22: 2140 of 2140 `media_urls[]` entries in this client's
-own synced library were `content_type: "m4a-opus"`, `delivery: "progressive"`,
-`encoding: "1.0.0"`, on the already-allowlisted CloudFront host, with **no
-query string** -- the URL is not signed and needs no credential.
+Observed 2026-10-22: 2140 of 2140 `media_urls[]` entries in this client's synced
+library were `content_type: "m4a-opus"`, `delivery: "progressive"`,
+`encoding: "1.0.0"`, on the allowlisted CloudFront host, **no query string** —
+unsigned, needs no credential.
 
-**The authenticated variant, captured the same day.** A second request
-carrying `Authorization: Bearer <clerk jwt>` returned `200` with **no `glt`**
--- two fields, not three -- and the key unwrapped with `SHA-256(bearer)`, not
-`SHA-256(glt)`. So the server wraps with the SHA-256 of whatever token the
-request carried, and issues a guest token when the request carried none. That
-is a coherent contract rather than two accidents, and it is the one the
-client implements: send the bearer if there is one, unwrap with the bearer's
-digest first, fall back to the response's `glt`, and refuse when neither
-unwraps.
+**Authenticated variant, same day.** A request with `Authorization: Bearer
+<clerk jwt>` returned `200` with **no `glt`** (two fields) and unwrapped with
+`SHA-256(bearer)`. So the server wraps with the SHA-256 of whatever token the
+request carried and issues a guest token when there was none. The client
+implements exactly that: send the bearer, unwrap with its digest first, fall back
+to `glt`, refuse when neither unwraps.
 
-**What is still not captured.** The *streaming* delivery (`delivery:
-"streaming"`), the `webm-opus` content type, and the `mp3` form from the
-2026-09-24 corpus were not exercised, so the client does not implement them.
-Nothing was observed about a *paid-tier* or lossless variant; the
-download-preparation family (section 1.4) may still be the route to one.
+**Not captured:** the `streaming` delivery, `webm-opus`, and the 2026-09-24 `mp3`
+form — so not implemented. Nothing observed about a paid-tier or lossless
+variant; the download-preparation family (§1.4) may still lead there.
 
-**Corroboration (`[LEAD]`, not evidence).** The site's shipped client bundle
-implements the same two steps under the names `fetchLicenseServerDataAndMedia`
-and `createDecryptTransform`, with the same `SHA-256` -> AES-GCM -> AES-CTR
-chain, the same AAD, the same 12-byte nonce, and a `glt` fallback for
-anonymous playback. Bundle text is not a capture (section 1.1); it is recorded
-here because it explains *why* the observed shape is the shape. The
-authenticated ordering (bearer first, `glt` second) was confirmed by capture
-above rather than taken from the bundle.
+**Corroboration (`[LEAD]`, not evidence).** The site bundle does the same two
+steps as `fetchLicenseServerDataAndMedia` / `createDecryptTransform`: same
+SHA-256 → AES-GCM → AES-CTR chain, AAD, 12-byte nonce, `glt` fallback. Bundle
+text is not a capture (§1.1); it explains *why* the shape is the shape. The
+bearer-first ordering above came from capture, not the bundle.
 
 Reproduction: [`capture/README.md`](capture/README.md). No key, token, clip
 id, or complete media URL from this capture appears in this repository.
 
 ### 5.12 Which host answers the rights call, and what it costs -- 2026-10-22
 
-Three routes were probed live on 2026-10-22 while wiring the decrypt, because a
-second-hand claim said the endpoint had moved to `suno.com/api`. It has not,
-and the correction matters: a wrong host is a 404 that reads like a dead route.
+Three routes probed live on 2026-10-22 while wiring the decrypt, because a
+second-hand claim said the route had moved to `suno.com/api`. It has not, and a
+wrong host is a 404 that reads like a dead route.
 
 | URL | Result |
 |---|---|
@@ -2120,46 +1891,38 @@ and the correction matters: a wrong host is a 404 that reads like a dead route.
 | `https://studio-api.prod.suno.com/api/mango/rights` | **200** (anonymous) |
 | `https://suno.com/api/mango/rights` | **404** -- a Next.js error page, not an API |
 
-The site's own client agrees with the first row. Its service worker is handed
-its API base by the page, and the value in the 2026-10-16 bundle is literally
-`sendApiSetup(token ? {Authorization: Bearer <token>} : {},
-"https://studio-api-prod.suno.com")`. The worker then fetches
-`${apiBase}/api/mango/rights` (`suno.com/sw.js`, the `fetchDrmKey` path). So
-the desktop client's route and the browser's route are the same route, on the
-same host, with the same body.
+The site's client agrees: its service worker receives its API base from the page
+(`sendApiSetup(token ? {Authorization: Bearer <token>} : {},
+"https://studio-api-prod.suno.com")`) and fetches `${apiBase}/api/mango/rights`
+(`suno.com/sw.js`, `fetchDrmKey`). Desktop and browser use the same route, host
+and body.
 
-**What the call is for, and what it is not.** It is the PLAYBACK licence: the
-site calls it when a clip starts, behind a client-side limiter of one request
-per second (50 per 50 s in the bundle), and caches the result per clip for one
+**What the call is, and is not.** It is the PLAYBACK licence: called when a clip
+starts, limited client-side to one request per second, cached per clip for an
 hour (`CONTENT_KEY_CACHE_TIME = 3 600 000`, keyed `content_id:content_type`,
 reporting `keySource` cache-vs-network). It answers a fully anonymous request,
-which a metered account-credit route could not do. The metered route is the
-DOWNLOAD product -- `GET /api/download/clip/{clip_id}?format=mp3`, which returns
-a prepared `download_url`, and is what the site's Download button and its
-"download credits" upsell are about. The desktop client calls none of it.
+which a metered route could not. The metered route is the DOWNLOAD product,
+`GET /api/download/clip/{clip_id}?format=mp3`, behind the site's Download button
+and its "download credits" upsell. This client calls none of it.
 
-**Suno's own browser-only shortcut.** The site's worker also exposes
-`/_sw-mango/manifest.m3u8?contentId=&src=&contentType=` and
-`/_sw-mango/passthrough?contentId=&src=&contentType=`, which fetch the encrypted
-asset, call the same rights route, and serve the DECRYPTED bytes as HLS or a
-whole file. Two current third-party downloaders use that: one drives a real
-Chromium page with Playwright and fetches the passthrough URL from inside it;
-another downloads the plaintext HLS segments and remuxes them with no crypto at
-all. Both are working because the browser is doing the licence call -- the
-worker they lean on IS the `POST /api/mango/rights` + AES-CTR chain above, just
-running in the browser instead of in the client. A service worker only
-intercepts fetches made by pages it controls, so a native client cannot call
-`/_sw-mango/*`; it has to reimplement the worker's two steps. That is what
-`MangoLicense` + `MangoCrypto` + `SunoDownloader` do, and it is why this client
-makes one licence request per clip per hour rather than one per play.
+**Suno's browser-only shortcut.** The worker also exposes
+`/_sw-mango/manifest.m3u8?...` and `/_sw-mango/passthrough?...`, which fetch the
+encrypted asset, call the same rights route, and serve DECRYPTED bytes as HLS or
+a whole file. Third-party downloaders use it (a Playwright-driven Chromium
+fetching the passthrough URL; another remuxing plaintext HLS segments) — the
+worker they lean on *is* the rights + AES-CTR chain, running in the browser. A
+service worker only intercepts pages it controls, so a native client cannot call
+`/_sw-mango/*`; it must reimplement the two steps, which is what `MangoLicense`
++ `MangoCrypto` + `SunoDownloader` do, and why the client makes one licence
+request per clip per hour rather than one per play.
 
 ### 5.13 Mutation and account response shapes, captured live — `[T1]` 2026-10-26
 
-Driven against a signed-in account: one real control where the UI has one, and the
-client's own request bodies against routes §5.9 recovered. **Everything below is a
-response shape**, which is the half §5.9 never had. Every reversible change was
-undone in the same run (reaction cleared, permissions restored, visibility
-restored); the scratch playlists were trashed.
+Driven against a signed-in account: a real control where the UI has one, else the
+client's own bodies against §5.9 routes. **Everything below is a response
+shape** — the half §5.9 never had. Every reversible change was undone in the same
+run (reaction cleared, permissions and visibility restored); scratch playlists
+trashed.
 
 #### Reactions and clip flags
 
@@ -2194,17 +1957,17 @@ key the feed's copy did not: `pending_publish`.
 
 **Three traps, each measured:**
 
-1. **`trash` is the only 204 here, and its 422 lies about the field path.** Sending
-   `{"spec":{"playlist_id":…}}` answers `422 … loc ["body","spec","playlist_id"]` even
-   when `spec.playlist_id` is present: the route accepts more than one body schema and
-   FastAPI reports the *last* variant's error. The flat `{"playlist_id": …}` is the one
-   that works, and success is an empty 204 — a client that parses a body fails on the
-   *success* path.
-2. **`tracks/add` and `tracks/remove` report per-clip outcome**, not a status code:
+1. **`trash` is the only 204 here, and its 422 misreports the field path.**
+   `{"spec":{"playlist_id":…}}` answers `422 … loc ["body","spec","playlist_id"]`
+   even when `spec.playlist_id` is present: the route accepts more than one body
+   schema and FastAPI reports the *last* variant's error. Flat
+   `{"playlist_id": …}` works, and success is an empty 204 — a client that parses
+   a body fails on the *success* path.
+2. **`tracks/add`, `tracks/remove` report per-clip outcome**, not a status:
    `{successes, failures}`. A 200 with every id in `failures` is a failure.
-3. **A cover image is an image id, not a clip id.** Passing a clip id is a clean
-   `404 cover_source_not_found` (`retryable:false`), so the failure is diagnosable rather
-   than silent — but the caller has to know the source is an image.
+3. **A cover image is an image id, not a clip id.** A clip id gives a clean
+   `404 cover_source_not_found` (`retryable:false`) — diagnosable, but the caller
+   must know the source is an image.
 
 #### Account and quota (`GET /billing/info/`)
 
@@ -2237,18 +2000,17 @@ experiments, statsig_custom_properties, data_sharing_consent}`, and
 `player_play_related`, `player_play_next_queued`, `show_credits`,
 `notification_preferences`, `data_restrictions_*`).
 
-**Not captured:** `suno_chat/rooms` and `visual/models` bodies (both answer
-403 `feature_disabled` for this account, probed 2026-11-06), and dislike on a
-discover-feed clip owned by someone else. The image-id space that `cover-image`
-needs **was** captured on 2026-11-06 (§5.15): `POST /gen/prompt_image/` returns
-`image_s3_id`, and that is the id `{"cover_source":{"id":…,"type":"generated"}}`
-expects. Anything billing-shaped beyond the read (`checkout`, `portal`, payment
-methods) is excluded by §5.10 and stays excluded.
+**Not captured:** `suno_chat/rooms` and `visual/models` bodies (403
+`feature_disabled` for this account on 2026-11-06), and dislike on another
+user's discover-feed clip. The `cover-image` id space **was** captured (§5.15):
+`POST /gen/prompt_image/` returns `image_s3_id`, the id
+`{"cover_source":{"id":…,"type":"generated"}}` expects. Billing beyond reads
+(`checkout`, `portal`, payment methods) is excluded by §5.10.
 
 ### 5.14 Audio upload → vocal stem → persona, and the model capability matrix — `[T1]` 2026-11-05/06
 
-The chain behind "upload your own audio" for cover / mashup / inspiration, in
-the order the site runs it. All bodies below are the site's own.
+The "upload your own audio" chain for cover / mashup / inspiration, in the order
+the site runs it. All bodies are the site's own.
 
 **Step 1 — reserve an upload.** `POST /uploads/audio/`
 
@@ -2256,10 +2018,9 @@ the order the site runs it. All bodies below are the site's own.
 {"extension": "wav", "upload_type": "audio_recording"}
 ```
 
-Response: `{id, url, fields, is_file_uploaded}`. `url` + `fields` are a signed
-S3 POST policy; the bytes go to `suno-uploads.s3.amazonaws.com` as multipart
-form data with those fields verbatim (204). The URL and fields must never be
-constructed (§2.2).
+Response `{id, url, fields, is_file_uploaded}`. `url` + `fields` are a signed S3
+POST policy; bytes go to `suno-uploads.s3.amazonaws.com` as multipart form data
+with those fields verbatim (204). Never construct the URL or fields (§2.2).
 
 **Step 2 — make it a clip.** `POST /uploads/audio/{id}/initialize-clip/`
 
@@ -2267,9 +2028,8 @@ constructed (§2.2).
 {"user_reviewed_tags": true}
 ```
 
-Response: `{clip_id, rights_clearance_available}`. `rights_clearance_available`
-is the gate on whether the upload can feed a persona or a cover; treat `false`
-as "ask the user, do not guess".
+Response `{clip_id, rights_clearance_available}` — the gate on whether the upload
+can feed a persona or cover. Treat `false` as "ask the user, do not guess".
 
 **Step 3 — finalize.** `POST /uploads/audio/{id}/upload-finish/`
 
@@ -2285,12 +2045,12 @@ as "ask the user, do not guess".
 {"vocal_start_s": 45, "vocal_end_s": 74}
 ```
 
-Response: `{id, status, source_clip_id, vocal_start_s, vocal_end_s}`. `id` is a
-**processed-clip** id, not a gen id, and the range must come from the user's
-selection — there is no auto-detect route in the capture.
+Response `{id, status, source_clip_id, vocal_start_s, vocal_end_s}`. `id` is a
+**processed-clip** id, not a gen id; the range must come from the user's
+selection — no auto-detect route is captured.
 
 **Step 5 — poll it.** `GET /processed_clip/{pack_id}` → the same five keys plus
-`vocal_audio_url` once `status` settles. The stem is then downloadable from
+`vocal_audio_url` once `status` settles; the stem then downloads from
 `suno-data-uploads.s3.amazonaws.com/studio/uploads/processed_{id}_vocals.m4a`.
 
 **Step 6 — create the persona.** `POST /persona/create/`
@@ -2303,27 +2063,26 @@ selection — there is no auto-detect route in the capture.
  "clips": ["<gen clip>"]}
 ```
 
-A persona is the reusable artifact: generation can later condition on it, which
-is what makes voice-consistent covers and mashups possible. Creation spends
-credits.
+A persona is the reusable artifact generation later conditions on — what makes
+voice-consistent covers and mashups possible. Creation spends credits.
 
-**Not captured in this chain:** the `upload_type` vocabulary beyond
-`audio_recording` (named values seen elsewhere: `Song Demo`, `Voice`,
-`Sample`), the failure envelope when `rights_clearance_available` is `false`,
-and whether `project/{id}/clips` `update_type` accepts `remove`.
+**Not captured:** `upload_type` beyond `audio_recording` (named values seen
+elsewhere: `Song Demo`, `Voice`, `Sample`), the failure envelope when
+`rights_clearance_available` is `false`, and whether `project/{id}/clips`
+`update_type` accepts `remove`.
 
 #### Model capabilities — `GET /custom-model/shared`
 
-The only server-side statement of what a model can do. Response:
-`{generation_config, items}` where `generation_config` is
+The only server-side statement of what a model can do. Response
+`{generation_config, items}`, where `generation_config` is
 `{major_version, capabilities, allowed_condition_combinations, max_lengths}`.
 Captured `capabilities` (18): `generate`, `extend`, `upload_extend`, `cover`,
 `cover_extend`, `artist_consistency`, `artist_cover`, `artist_extend`, `infill`,
 `infill_intro`, `infill_outro`, `artist_infill`, `cover_infill`,
 `playlist_condition`, `underpainting`, `overpainting`, `vox`, `vox_extend`.
 
-`allowed_condition_combinations` is the real constraint on chaining modes, so a
-UI must read it rather than assume any two capabilities compose.
+`allowed_condition_combinations` is the real constraint on chaining modes: read
+it, never assume two capabilities compose.
 
 #### `POST /feed/v3` filter vocabulary (adds to §5.2)
 
@@ -2343,8 +2102,8 @@ Three families that were `[LEAD]` before this session, all from the persona HAR
 
 #### Voice verification — the write half of a persona voice
 
-`T0349` called this capture-gated. The chain is four calls, and the two stem
-routes in it are different by what they take as input.
+`T0349` called this capture-gated. Four calls; the two stem routes differ by what
+they take as input.
 
 ```
 GET  /voice-verification/phrase/
@@ -2361,12 +2120,11 @@ GET  /voice-verification/{id}
      -> {id, status: "approved", verification_prompt_text, …}
 ```
 
-`/processed_clip/voice-vox-stem` takes an **upload** id.
-`/clip/{id}/vox-stem` (§5.14) takes a **gen clip** id. Passing the wrong kind is
-an error, not a fallback.
+`/processed_clip/voice-vox-stem` takes an **upload** id; `/clip/{id}/vox-stem`
+(§5.14) takes a **gen clip** id. The wrong kind is an error, not a fallback.
 
-`status` was only ever observed as `"submitted"` then `"approved"`. Do not
-enumerate a rejection vocabulary that was never captured.
+`status` was only seen as `"submitted"` then `"approved"`. Do not invent a
+rejection vocabulary.
 
 #### Listen for Credits — a route family that ADDS credits
 
@@ -2387,10 +2145,9 @@ increases the balance instead of spending it.
 | `PUT /preferences/profile` | `{creator_type, musical_background, preferred_genres[], other_genres, language_fluencies[], other_languages, listening_setup, …}` -> `{profile:{…}}` |
 | `GET /survey/survey-questions/{slug}` | `{questions:[{id, slug, prompt, type, options[], is_required, order}]}`; observed slug `listen_and_rank` |
 
-Two consequences worth stating plainly. Submission is captcha-gated in practice,
-so a headless loop cannot farm it. And `release-buffer` exists precisely because
-tasks can be claimed and abandoned — a client that claims without releasing
-degrades the account's task availability.
+Two consequences: submission is captcha-gated in practice, so a headless loop
+cannot farm it; and `release-buffer` exists because tasks can be claimed and
+abandoned — claiming without releasing degrades the account's task availability.
 
 #### Cover-art image ids — the space §5.13 said was missing
 
@@ -2402,30 +2159,29 @@ degrades the account's task availability.
 {"cover_source": {"id": "<image_s3_id>", "type": "generated"}}
 ```
 
-`POST /video_gen/image/generate` (§4.10) is the batched variant and needs
-`video_gen/poll_batches`; `gen/prompt_image/` is the single-image synchronous
-one. Both were captured with the same account.
+`POST /video_gen/image/generate` (§4.10) is the batched variant needing
+`video_gen/poll_batches`; `gen/prompt_image/` is single-image and synchronous.
+Both from the same account.
 
 #### Feature-gated surfaces — record the 403, do not "fix" it
 
-`POST /suno_chat/rooms` -> `403 {"error_type":"feature_disabled","detail":"Suno
-Chat isn't available right now.","retryable":false}` and
-`GET /visual/models` -> `403 ... "Visuals aren't available right now."`. These are
-**account/feature gates**, not client bugs. `GET /v2/integrations` answers
-`{connections: []}`, which is the in-app connector list and the surface where an
-MCP connection would appear.
+`POST /suno_chat/rooms` → `403 {"error_type":"feature_disabled","detail":"Suno
+Chat isn't available right now.","retryable":false}`; `GET /visual/models` →
+`403 ... "Visuals aren't available right now."`. **Account/feature gates**, not
+client bugs. `GET /v2/integrations` answers `{connections: []}` — the in-app
+connector list where an MCP connection would appear.
 
-**`visual/models` was re-observed open on 2026-11-26 — the gate is per account,
-and the body exists.** The same account answered `200` with the whole model
-matrix (§4.13, §5.16), so the correct reading of the 403 above is "this account
-may not use Visuals *now*", never "there is no Visuals API", and the matrix —
-not a document — is where a client must learn what a visual model can do.
+**`visual/models` reopened on 2026-11-26: the gate is per account and the body
+exists.** The same account answered `200` with the whole matrix (§4.13, §5.16),
+so the 403 means "this account cannot use Visuals *now*", never "there is no
+Visuals API". The matrix, not a document, is where a client learns what a visual
+model can do.
 
 ### 5.16 The app's gates and its new families — `[T1]` 2026-11-26
 
-All bodies below are the app's own (section 4.13). Only `clips/clip_roots` is
-wired; everything else is recorded and deliberately not called, and the App
-Attest pair is recorded precisely **because** it must never be.
+Bodies are the app's own (§4.13). Only `clips/clip_roots` is wired; the rest is
+recorded and deliberately not called, and the App Attest pair is recorded
+precisely **because** it must never be.
 
 #### App Attest — the app-side generation gate
 
@@ -2442,22 +2198,19 @@ Suno-AppAttest-Key-Id: <key id>
 Authorization: Bearer …            anonymous-id: …      X-Suno-Region: CA
 ```
 
-The response is the batch envelope section 5.4 describes — `id`, `clips[]`,
-`batch_size: 2`, `status: "running"`, `created_at` — so the *pipeline* is the
-same and only the **gate** differs.
+The response is the §5.4 batch envelope (`id`, `clips[]`, `batch_size: 2`,
+`status: "running"`, `created_at`): same *pipeline*, different **gate**.
 
-**What the assertion is, and why this client never tries.** Apple App Attest
-assertions are produced inside the app by a hardware-backed key that Apple
-provisioned for that installation and bound to the app's own bundle id, and the
-server validates them against Apple. A desktop process can neither mint one nor
-ask Apple for one on another app's behalf. That makes this gate **unpassable by
-construction**, not by missing work, and it is the honest answer to "the phone
-can generate and this client cannot": the phone holds an attestation key.
+**What the assertion is, and why this client never tries.** App Attest assertions
+come from a hardware-backed key that Apple provisioned for that installation and
+bound to the app's bundle id; the server validates them with Apple. A desktop
+process can neither mint one nor request one for another app, so the gate is
+**unpassable by construction**, not by missing work — the phone holds an
+attestation key, and that is the whole answer.
 
-Three things it does **not** establish: whether the assertion is also required
-for non-generation writes (only the generation submit was observed), the
-assertion's lifetime or the key-id lifecycle, and whether `nonce` is
-single-use. Do not build on any of them.
+Not established: whether non-generation writes also need the assertion (only the
+generation submit was observed), its lifetime or key-id lifecycle, and whether
+`nonce` is single-use. Build on none of them.
 
 #### Lyrics generation — `generate/lyrics`, not co-write
 
@@ -2470,12 +2223,11 @@ GET  /api/generate/lyrics/{id}
    -> {"text": "", "title": "", "status": "running", "error_message": ""}
 ```
 
-This is a **different product** from `generate/cowrite-lyrics` (§4.4): co-write
-returns an edited version of text the user supplied in one shot, while this one
-*generates* from a prompt and is polled. The observed poll was `running` with an
-empty `error_message`, so the terminal `status` value is not captured — and
-"anything that is not `running` is done" is not evidence either. Treat a
-non-empty `error_message` as the failure branch regardless of `status`.
+A **different product** from `generate/cowrite-lyrics` (§4.4): co-write edits
+supplied text in one shot; this *generates* from a prompt and is polled. The
+observed poll was `running` with an empty `error_message`, so the terminal
+`status` is uncaptured, and "not `running` means done" is not evidence. Treat a
+non-empty `error_message` as failure regardless of `status`.
 
 #### The autoplay seed — `queue/start`
 
@@ -2493,15 +2245,14 @@ POST /api/queue/start
               "version_id": "<uuid>"}}
 ```
 
-`queue_id` and `version_id` were **client-minted** UUIDs (both fresh), `device_id`
-a 64-hex value, and `context_id` the literal `"my_songs"`. The response's
-`version_id` was a **different** UUID from the one sent, so the server's queue
-version is its own — do not assume the client's was accepted. Two traps:
-`injected_items: []` is the *injected* set, so an empty array does **not** mean
-the queue is empty — the seed rides in `seed_item`; and only `override: false` is
-captured, so what `true` replaces is unproven. There is **no captured queue
-read**: this route starts one, and nothing here says how a client would list what
-it chose.
+`queue_id` and `version_id` were **client-minted** fresh UUIDs, `device_id` a
+64-hex value, `context_id` the literal `"my_songs"`. The response's `version_id`
+was a **different** UUID, so the server's queue version is its own — never assume
+the client's was accepted. Two traps: `injected_items: []` is only the *injected*
+set (an empty array does **not** mean an empty queue; the seed rides in
+`seed_item`), and only `override: false` is captured, so what `true` replaces is
+unproven. **No queue read is captured** — this route starts one, nothing says how
+to list it.
 
 #### `clips/clip_roots` — what the clip *is*
 
@@ -2510,14 +2261,13 @@ GET /api/clips/clip_roots?clip_id=<clip id>
 -> {"clips": [], "clip_attribution_type": "original"}
 ```
 
-The companion of `clips/{id}/attribution` (§4.6), from the other side.
-Attribution says "derived from what"; this says "is it a root at all", and its
-observed answer for an original song is an **empty `clips[]` together with
-`"original"`** — a real answer, not a failed read. `"original"` is the only
-`clip_attribution_type` value captured, so the derived value is unknown and must
-not be guessed from the field's name. This is the one family below that *is*
-wired: `SunoClipDetailService::parseRoots` keeps an absent array distinct from
-an empty one, and a missing type renders as nothing rather than as "original".
+The other side of `clips/{id}/attribution` (§4.6): attribution says "derived from
+what", this says "is it a root at all". Its observed answer for an original song
+is an **empty `clips[]` with `"original"`** — a real answer, not a failed read.
+`"original"` is the only captured `clip_attribution_type`, so the derived value is
+unknown; never guess it from the field name. This family *is* wired:
+`SunoClipDetailService::parseRoots` keeps an absent array distinct from an empty
+one, and a missing type renders as nothing rather than "original".
 
 #### Playlist sync tokens — `playlist/sync/v2`
 
@@ -2527,12 +2277,10 @@ POST /api/playlist/sync/v2
 -> {"playlists": [{"playlist_id": "<id>", "sync_token": "<base64 token>"}]}
 ```
 
-The token is opaque and server-issued, and the observed answer **carried back
-the same token the request sent** — an echo, not a demonstrated new version.
-That is weaker than it looks: the capture shows a round trip and does **not**
-show how a token is minted, advanced, or invalidated. What the route is *for* is
-therefore entirely uncaptured, and nothing beyond storing and echoing a token
-back may be built on it.
+The token is opaque and server-issued, and the answer **echoed back the token the
+request sent** — not a demonstrated new version. The capture shows a round trip
+and nothing about minting, advancing or invalidating a token, so the route's
+purpose is uncaptured. Build nothing beyond storing and echoing a token.
 
 #### Visuals — the matrix, and one generation
 
@@ -2549,12 +2297,11 @@ tasks[], plans[], staffOnly, credits}]}`. The observed matrix:
 | `image-2` | image | Standard | — | same | `perGeneration` 25 | 47 199 |
 | `image-4` | image | Max | — | same | `perGeneration` 50 | 47 199 |
 
-Video entries carried `durations` 5–15 s, `chainedDurations` `[30,60]`,
-`referenceMode: "first_last"`, and `maxReferenceImages: 2`; image entries
-carried `referenceMode: "references"` and up to 4 references. `defaultTakes` and
-`maxTakes` were both `2` everywhere. **Credits are per-model server data**:
-never derive a cost from a tier name, and never read `perGeneration` as the
-per-song credit cost the session catalog describes.
+Video entries: `durations` 5–15 s, `chainedDurations` `[30,60]`,
+`referenceMode: "first_last"`, `maxReferenceImages: 2`. Image entries:
+`referenceMode: "references"`, up to 4. `defaultTakes` and `maxTakes` are `2`
+everywhere. **Credits are per-model server data** — never derive a cost from a
+tier name, never read `perGeneration` as the session catalog's per-song cost.
 
 One submit, two takes:
 
@@ -2578,29 +2325,26 @@ GET /visual/generations/{id}
    "takes": [{"creationId": "crt_…", "take": 1, "providerPhase": "queued"}]
 ```
 
-**A request is two generations.** `takeCount: 2`, two `creationId`s, and one
-`credits.reserved: 1` per request — so a UI must show the take count *before*
-submitting, and must not reuse `idempotencyKey` for a second attempt. The `eta`
-envelope is a server prediction, not a promise. Nothing shows a completed
-generation (no image URL was reached), nothing shows `image_edit`, and no video
-task body was captured — so this family stays **read-only research** until one
-completes.
+**A request is two generations:** `takeCount: 2`, two `creationId`s, one
+`credits.reserved: 1`. Show the take count *before* submitting and never reuse
+`idempotencyKey`. `eta` is a server prediction, not a promise. No completed
+generation (no image URL), no `image_edit`, and no video task body was captured,
+so this family stays **read-only research** until one completes.
 
 #### Reference-image upload, and the batch cover-art poll
 
 `POST /visual/assets/uploads` `{bytes, contentType:"image/jpeg"}` answered `201`
-with a body this excerpt does **not** reproduce (4 131 bytes), so the
-initializer's key set is uncaptured; the only id observed is the one
-`POST /visual/assets/uploads/{id}/complete` is called on. That call answered
-`{contentType, createdAt, id, liked, mediaType, ownerUserId, rev, s3Key,
-source:"uploaded", status:"pending"}`. `status: "pending"` on completion is the
-load-bearing part: moderation is a later state, so "complete" means "uploaded",
-not "usable".
+with a body not reproduced here (4 131 bytes), so the initializer's key set is
+uncaptured; the only id is the one `.../uploads/{id}/complete` receives. That
+call answered `{contentType, createdAt, id, liked, mediaType, ownerUserId, rev,
+s3Key, source:"uploaded", status:"pending"}`. `status: "pending"` is the
+load-bearing part: moderation is later, so "complete" means "uploaded", not
+"usable".
 
-`POST /video_gen/image/generate` answered `{batch_id, status:"processing",
-title, image_ids[]}` and `GET /video_gen/image/generate/{batch_id}` the
-`{images:[{id, image_url, status, display_order}]}` body — the ids arrive before
-the URLs, so a caller polls and never constructs a URL (§5.15).
+`POST /video_gen/image/generate` answered `{batch_id, status:"processing", title,
+image_ids[]}`; `GET /video_gen/image/generate/{batch_id}` returns
+`{images:[{id, image_url, status, display_order}]}`. Ids arrive before URLs: poll,
+never construct a URL (§5.15).
 
 #### The Clerk mint on the API host
 
@@ -2612,41 +2356,37 @@ Cookie: __client_uat=…; __client_uat_…=…; __session=…; __session_…=…
    Set-Cookie: __session=…; __session_…=…; __client_uat=…; __client_uat_…=…
 ```
 
-Three facts and one non-fact. It is **same-host** (the API host proxies Clerk),
-so it is the app's way to refresh without a cross-origin Clerk call. It is
-**cookie-authenticated only** — no `Authorization` header was sent, and the
-mint's credential is the refresh cookie. And the access-token lifetime is again
-**one hour** (`exp - iat` exactly 3600 s, and `Set-Cookie` one hour out). What
-it does not establish: whether `_is_native=true` is required or merely
-diagnostic, and whether this route accepts a cookie the `auth.suno.com` flow
-would reject. This client keeps its captured **tokens-first, touch-fallback**
-order on `auth.suno.com` (§3.1, Appendix A); this is a third variant, recorded
-and not wired.
+Three facts and one non-fact. **Same-host** — the API host proxies Clerk, so the
+app refreshes without a cross-origin call. **Cookie-authenticated only** — no
+`Authorization`, the refresh cookie is the credential. Access-token lifetime is
+again **one hour** (`exp - iat` = 3600 s, `Set-Cookie` one hour out). Not
+established: whether `_is_native=true` is required or diagnostic, and whether
+this route accepts a cookie `auth.suno.com` would reject. The client keeps
+**tokens-first, touch-fallback** on `auth.suno.com` (§3.1, Appendix A); this is a
+third variant, recorded and not wired.
 
 #### Persona reads — `is_trashed` and `get-loved-personas`
 
-`GET /persona/get-personas?is_trashed=false` answered `{personas:[…]}`, and
+`GET /persona/get-personas?is_trashed=false` answered `{personas:[…]}`;
 `GET /persona/get-loved-personas` the same array without a query key. Each entry
-carries the persona's own fields **plus `root_clip_id` and a fully nested
-`clip`** (the `song_schema` again), which is what makes a persona list
-renderable without a second read per row. `is_trashed` was the only query key
-observed on the list, and `false` is the only value captured — so a "show
-trashed personas" view has no captured contract.
+carries the persona's fields **plus `root_clip_id` and a fully nested `clip`**
+(the `song_schema`), so a list renders without a second read per row. `is_trashed`
+was the only query key, `false` the only value — a "show trashed" view has no
+captured contract.
 
-**What section 4.13 does not settle.** Whether the app's attestation gate also
-covers non-generation writes; the terminal status of a lyrics generation; how a
-started queue is read back; what `override: true` replaces; the derived value of
+**What §4.13 does not settle:** whether the attestation gate also covers
+non-generation writes; the terminal status of a lyrics generation; how a started
+queue is read back; what `override: true` replaces; the derived
 `clip_attribution_type`; what a playlist sync token is for; a completed
-`visual/generations` (image URL, edit, video task); and whether
-`_is_native=true` is required. Each is a capture target, not an inference.
+`visual/generations`; and whether `_is_native=true` is required. Each is a
+capture target, not an inference.
 
-One extrapolation is load-bearing enough to name separately: **every app route
-above was captured on `studio-api-prod`, and `clips/clip_roots` is the only one
-this client calls on `API_BASE`.** The two bases are byte-identical for the
-routes probed on both (T0336), but this route was not among them, so its
-spelling on `suno.com/a/api` is `[VERIFY]` while the route itself is `[T1]`. The
-wired caller settles the section empty on any non-2xx, so a base variant costs
-one request per sheet — not a wrong answer.
+One extrapolation worth naming: **every app route above was captured on
+`studio-api-prod`, and `clips/clip_roots` is the only one this client calls on
+`API_BASE`.** The bases are byte-identical for the routes probed on both (T0336),
+but this route was not among them, so its `suno.com/a/api` spelling is `[VERIFY]`
+while the route is `[T1]`. The wired caller settles the section empty on any
+non-2xx, so a wrong base costs one request — not a wrong answer.
 
 ## 6. Errors, statuses, and rate limits
 
@@ -2654,21 +2394,17 @@ one request per sheet — not a wrong answer.
 
 - The 2026-08-25 Studio/auth session primarily captured successful 200
   responses, several 204 responses, and OAuth/handshake 302 redirects.
-- The 2026-08-25 `auth.suno.com` export added two directly observed status
-  shapes: the handshake and both Google social legs answered **302** with a
-  `Location`, and the captcha-gated heartbeat answered **204 No Content** with
-  no body (section 5.1). A 204 there is the strongest single proof that the
-  route returns no credential, because there is no body to return one in.
-- The 2026-09-24 export contains 74 direct Studio calls: 73 returned 200 and
-  one returned 204. This is route evidence, not a universal success/error
-  envelope.
-- Successful feed, project, generation submission, and media-analysis routes
-  returned JSON. Some telemetry, upload-finish, and direct-upload responses
-  returned an empty body.
-- The 2026-09-22 OAuth recon has no response statuses or bodies and therefore
-  adds no status semantics.
-- No reviewed capture in the consolidated baseline provides a canonical Suno
-  error-body schema.
+- The 2026-08-25 `auth.suno.com` export added two status shapes: the handshake
+  and both Google legs answered **302** with a `Location`, and the captcha-gated
+  heartbeat answered **204 No Content** with no body (§5.1) — the strongest
+  single proof a route returns no credential.
+- The 2026-09-24 export holds 74 direct Studio calls: 73 × 200, 1 × 204. Route
+  evidence, not a universal success/error envelope.
+- Feed, project, generation-submit and media-analysis routes returned JSON; some
+  telemetry, upload-finish and direct-upload responses returned an empty body.
+- The 2026-09-22 OAuth recon has no statuses or bodies, so it adds no status
+  semantics.
+- No reviewed capture provides a canonical Suno error-body schema.
 
 ### 6.2 What is not established
 
@@ -2681,16 +2417,14 @@ Do not promote these old claims as Suno contracts:
 - `430` means requests are too frequent.
 - A generation or upload route has a fixed retry count or polling interval.
 
-`429` and `430` meanings are explicitly unresolved. A client may use generic
-HTTP handling and captured response metadata, but it must not branch on those
-codes using the old “insufficient credits”/“too frequent” folklore. Capture
-the status, headers, and redacted body for each rate/quota path before encoding
-product behavior.
+`429` and `430` meanings are explicitly unresolved. Generic HTTP handling and
+captured metadata are fine; branching on the old “insufficient credits” /
+“too frequent” folklore is not. Capture status, headers and a redacted body per
+rate/quota path before encoding behaviour.
 
-A `404` is not proof that a scanned route never existed; it may reflect
-feature rollout, entitlement, host/path drift, method mismatch, or an invalid
-request. A client-side feature gate is not a substitute for server
-authorization.
+A `404` is not proof a scanned route never existed — it may be rollout,
+entitlement, host/path drift, method mismatch or a bad request. A client-side
+feature gate never substitutes for server authorization.
 
 ## 7. Model, entitlement, and runtime notes
 
@@ -2715,9 +2449,8 @@ authorization.
 | Realtime | `GET /api/realtime/discover` returned stream/auth metadata. Do not log the returned token material. | `[T1]` |
 | Cookies/analytics | Clerk cookies establish browser auth; analytics cookies do not grant Studio authorization. | `[T1]` auth request context |
 
-**The seven gating planes.** Listing them is what stops a client from reading one
-source of truth as the whole answer; each has been the sole apparent answer in
-some earlier pass.
+**The seven gating planes.** Listing them stops a client from mistaking one source
+of truth for the whole answer; each has been the sole apparent answer before.
 
 | # | Plane | Observed | Evidence |
 |---|---|---|---|
@@ -2729,39 +2462,32 @@ some earlier pass.
 | 6 | `experiments` on `/api/session/` | A first-class server experiments plane, **distinct from both Statsig and `flags`**. Captured as an empty object for the authenticated account and `null` unauthenticated — an empty plane is not an absent plane. | `[T1]` response values |
 | 7 | **`configs.gen-endpoint`** | The server states which generation route to call: the captured value was `/api/generate/v2-web/`, the same path the client's own hardcoded constant uses. | `[T1]` response value |
 
-Plane 7 is recorded here because **the server telling the client which route to
-use is not written down anywhere else**, and it is the cheapest one to miss: a
-client that hardcodes the path looks correct today and can be moved onto a
-different generation pipeline server-side with no client change. That makes it a
-plausible mechanism for a staged rollout, and it is a better thing to watch than
-any individual endpoint. Read it at runtime; do not treat the captured value as
-a constant.
+Plane 7 matters because **the server telling the client which route to use is
+recorded nowhere else** and is the cheapest to miss: a hardcoded path looks
+correct today and can be moved onto another pipeline server-side. Read it at
+runtime; the captured value is not a constant.
 
-Two consequences, both load-bearing. **This is visibility, not access** — it
-explains why a capability is absent instead of silently omitting it, and it is
-not a bypass. And **a same-named flag and a same-named community-documented
-generation parameter means the parameter is first-party**: that coincidence is a
-usable attribution rule, and it applies to several previously-unverified claims.
+Two consequences. **Visibility, not access** — it explains an absent capability
+instead of silently omitting it, and is not a bypass. And a flag whose name also
+appears as a community-documented generation parameter is **first-party**, which
+is a usable attribution rule for several previously-unverified claims.
 
-The corpus's own enumeration also records a further dimension rather than an
-eighth plane: a client-identity header changes which model catalogue
-`/api/session/` serves. That is **not** an entitlement bypass — the captured
-account independently already held the newer-model rights — and it is noted here
-only so nobody mistakes a client-keyed catalogue for a gated one.
+One further dimension, not an eighth plane: a client-identity header changes
+which model catalogue `/api/session/` serves. Not an entitlement bypass — the
+captured account already held the newer-model rights — noted only so a
+client-keyed catalogue is not mistaken for a gated one.
 
 ## 8. Provenance and future-capture maintenance
 
-Source provenance, SHA-256 hashes, artifact retention rules, the reviewed-source
-inventory, the host-filename misspell reconciliation, and the maintenance rule
-for every future capture are owned by [`raw/README.md`](raw/README.md). They are
-not duplicated here.
+Provenance, SHA-256 hashes, retention rules, the reviewed-source inventory, the
+host-filename misspell reconciliation and the maintenance rule for future
+captures are owned by [`raw/README.md`](raw/README.md) and not duplicated here.
 
 ## Appendix A — explicit conflict register
 
-Moved out of section 1 on 2026-09-26. This register is the master's
-authoritative record of *unresolved* subjects, so that a `[VERIFY]` row living in
-[`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) is never read as an open question with
-no owner.
+The master's authoritative record of *unresolved* subjects, so that a `[VERIFY]`
+row in [`OBSERVED-LEADS.md`](OBSERVED-LEADS.md) is never read as an open question
+with no owner.
 
 | Subject | Conflicting claims | Canonical resolution | State |
 |---|---|---|---|

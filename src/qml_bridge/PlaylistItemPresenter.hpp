@@ -18,9 +18,7 @@ struct PlaylistItem;
 
 namespace qml_bridge {
 
-/**
- * @brief Presents a PlaylistItem to QML ({title, artist, path} maps and roles).
- */
+/// Presents a PlaylistItem to QML ({title, artist, path} maps and roles).
 class PlaylistItemPresenter {
 public:
     PlaylistItemPresenter() = delete;

@@ -15,9 +15,7 @@ namespace fs = std::filesystem;
 
 namespace vc::pm {
 
-/**
- * @brief Configuration for the projectM Engine.
- */
+/// Configuration for the projectM Engine.
 struct EngineConfig {
     u32 width{1280};
     u32 height{720};
@@ -32,9 +30,7 @@ struct EngineConfig {
     std::vector<fs::path> texturePaths;
 };
 
-/**
- * @brief Wraps the projectm_handle and provides low-level control.
- */
+/// Wraps the projectm_handle and provides low-level control.
 class Engine {
 public:
     Engine();
@@ -44,14 +40,10 @@ public:
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
 
-    /**
-     * @brief Initialize projectM. Must be called with an active OpenGL context.
-     */
+    /// Initialize projectM. Must be called with an active OpenGL context.
     Result<void> init(const EngineConfig& config);
 
-    /**
-     * @brief Clean up projectM resources.
-     */
+    /// Clean up projectM resources.
     void shutdown();
 
     /**
@@ -63,9 +55,7 @@ public:
      */
     void abandon();
 
-    /**
-     * @brief Check if engine is initialized.
-     */
+    /// Check if engine is initialized.
     bool isInitialized() const {
         return handle_ != nullptr;
     }
@@ -87,24 +77,16 @@ public:
      */
     void addPCMData(const f32* data, u32 samples, u32 channels);
 
-    /**
-     * @brief Add interleaved PCM audio data.
-     */
+    /// Add interleaved PCM audio data.
     void addPCMDataInterleaved(const f32* data, u32 frames, u32 channels);
 
-    /**
-     * @brief Resize the internal projectM render buffers.
-     */
+    /// Resize the internal projectM render buffers.
     void resize(u32 width, u32 height);
 
-    /**
-     * @brief Set the target frames per second.
-     */
+    /// Set the target frames per second.
     void setFPS(u32 fps);
 
-    /**
-     * @brief Set beat detection sensitivity.
-     */
+    /// Set beat detection sensitivity.
     void setBeatSensitivity(f32 sensitivity);
 
     /**
@@ -113,24 +95,16 @@ public:
      */
     void setPresetDuration(double seconds);
 
-    /**
-     * @brief Set the duration of the transition between presets.
-     */
+    /// Set the duration of the transition between presets.
     void setSoftCutDuration(double seconds);
 
-    /**
-     * @brief Set the sensitivity for hard cuts (beat detection based switches).
-     */
+    /// Set the sensitivity for hard cuts (beat detection based switches).
     void setHardCutSensitivity(f32 sensitivity);
 
-    /**
-     * @brief Enable or disable aspect ratio correction.
-     */
+    /// Enable or disable aspect ratio correction.
     void setAspectCorrection(bool enable);
 
-    /**
-     * @brief Lock or unlock the current preset.
-     */
+    /// Lock or unlock the current preset.
     void setPresetLocked(bool locked);
 
     /**
@@ -140,9 +114,7 @@ public:
      */
     void loadPreset(const std::string& path, bool immediate = false);
 
-    /**
-     * @brief Get the underlying projectM handle.
-     */
+    /// Get the underlying projectM handle.
     projectm_handle handle() {
         return handle_;
     }

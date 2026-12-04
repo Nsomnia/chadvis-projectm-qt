@@ -54,24 +54,19 @@ struct StoredCredentialClassification {
     QString safeDiagnostic;
 };
 
-/// Classifies a credential by shape only. JWTs use the same decoder acceptance
-/// as the rest of the auth module; cookie headers must contain name=value pairs
-/// and at least one capture-proven Clerk cookie. Matching is by *name prefix*,
-/// because Clerk instance-suffixes its cookies and a jar may legitimately carry
-/// only the suffixed forms: `__client`, `__client_uat`, `__session`, with or
-/// without an instance-key suffix. Note this classifies *shape*, not
-/// sufficiency — a jar may be classified as a Clerk header and still be
-/// rejected by the server.
+/// Classifies a credential by shape only: JWTs by the module's decoder, cookie
+/// headers by name=value pairs plus at least one capture-proven Clerk cookie.
+/// Matching is by name PREFIX, since Clerk instance-suffixes cookies and a jar
+/// may carry only suffixed forms (`__client`, `__client_uat`, `__session`).
+/// Shape, not sufficiency: a Clerk header can still be rejected by the server.
 [[nodiscard]] StoredCredentialClassification classifyStoredCredential(
         const QString& value);
 
-/// Credential lifetimes the captured Clerk envelope already reports (epoch-
-/// milliseconds in JSON, see `docs/suno_api/LOGIN-CAPTURE-FINALIZATION.md` and
-/// `TOUCH-TOKENS-SHAPES.md`): `cookie_expires_at` at envelope level and
-/// `abandon_at` / `expire_at` on the selected session. Each field is `nullopt`
-/// when the envelope did not yield a trustworthy value for it -- missing,
-/// non-numeric, or out-of-range values never fabricate a date and never reject
-/// an otherwise valid credential. All dates are UTC.
+/// Lifetimes the captured Clerk envelope reports (epoch-ms in JSON; see
+/// `LOGIN-CAPTURE-FINALIZATION.md` and `TOUCH-TOKENS-SHAPES.md`):
+/// `cookie_expires_at`, plus `abandon_at`/`expire_at` on the selected session.
+/// A field is `nullopt` when its value was missing, non-numeric or out of range —
+/// never a fabricated date, and never a reason to reject a credential. UTC.
 struct CredentialExpiry {
     std::optional<QDateTime> cookieExpiresAt;
     std::optional<QDateTime> sessionAbandonAt;
@@ -79,19 +74,13 @@ struct CredentialExpiry {
 };
 
 /// Advisory sentence naming the earliest known credential death, or `nullopt`
-/// when no date is known or the earliest date is far away. Advisory only: this
-/// helper has no caller inside this module and must never gate a request,
-/// block sign-in, or clear credentials.
+/// when no date is known or it is far away. Must never gate a request, block
+/// sign-in, or clear credentials.
 ///
-/// Threshold: the earliest date warns when it is within 30 days of `now`
-/// (including already past). 30 days is long enough for a user to re-import
-/// from another browser session, yet short enough that a multi-year Clerk
-/// expiry (the captured envelopes carry dates years out) stays silent for
-/// most of its life instead of nagging on every sign-in. A shorter window
-/// would often be discovered only after the credential died; a longer one
-/// would surface on nearly every envelope. An invalid `now` is replaced with
-/// the current UTC time so production callers cannot accidentally silence
-/// the advisory with a default-constructed QDateTime.
+/// Warns inside 30 days of `now` (including past): long enough to re-import from
+/// another browser, short enough that a multi-year Clerk expiry stays silent for
+/// most of its life. An invalid `now` becomes the current UTC time so a
+/// default-constructed QDateTime cannot silence the advisory.
 [[nodiscard]] std::optional<QString> reimportAdvisory(const CredentialExpiry& expiry,
                                                       QDateTime now);
 
@@ -113,28 +102,23 @@ public:
     /// POST a touch for `sessionId` to mint a fresh bearer token.
     void touch(const Credentials& creds, const QString& sessionId);
 
-    /// POST `sessions/{sessionId}/tokens` and emit bearerReady() with the
-    /// minted bearer, or authFailed().
+    /// POST `sessions/{sessionId}/tokens` -> bearerReady() or authFailed().
     ///
-    /// The tokens-first bearer route (T0141, `docs/suno_api/TOUCH-TOKENS-
-    /// SHAPES.md`): the 2026-09-24 capture shows an empty form body and a
-    /// 200 response of exactly `{ "jwt": "<bearer>" }`. The caller
-    /// (SunoClient) falls back to touch() when this fails with a protocol
-    /// or shape error, because neither route is proven sufficient alone.
-    ///
-    /// The body names no session, so the minted token's own "sid" claim is
-    /// checked against `sessionId` (T0340): a mismatch fails ProtocolMismatch,
-    /// an absent claim is tolerated -- the request URL already named the session.
+    /// The tokens-first route (T0141, `TOUCH-TOKENS-SHAPES.md`): the 2026-09-24
+    /// capture shows an empty form body and a 200 of exactly `{"jwt": "<bearer>"}`.
+    /// SunoClient falls back to touch() on a protocol/shape error, since neither
+    /// route is proven sufficient alone. The body names no session, so the minted
+    /// token's `sid` claim is checked against `sessionId` (T0340): a mismatch is
+    /// ProtocolMismatch, an absent claim is tolerated (the URL named it).
     void mintBearerViaTokens(const Credentials& creds, const QString& sessionId);
 
     /// Classification of the most recently completed request. Reset to None
     /// when a request starts and after a successful bearer exchange.
     [[nodiscard]] AuthFailureKind failureKind() const noexcept { return failureKind_; }
 
-    /// Lifetimes carried by the most recently parsed client envelope. Empty
-    /// until a `GET /v1/client` or `touch` envelope succeeds; the tokens route
-    /// returns only `{jwt}` and leaves this untouched. Advisory only -- reading
-    /// it never affects a request.
+    /// Lifetimes from the last parsed client envelope. Empty until a
+    /// `GET /v1/client` or `touch` succeeds — tokens returns only `{jwt}`.
+    /// Advisory: reading it never affects a request.
     [[nodiscard]] const CredentialExpiry& lastCredentialExpiry() const noexcept {
         return lastCredentialExpiry_;
     }
@@ -160,11 +144,10 @@ private:
     void startTouch(CallContext ctx);
     void startTokens(CallContext ctx);
 
-    /// Arm the response cap, issue the request, and wire the pump. Returns
-    /// nullptr (after emitting a named failure) when a cap could not be
-    /// established -- a body we cannot bound must not be requested at all.
-    /// `ctx` is retained until the reply finishes so handleReply can
-    /// dispatch on the route that produced it.
+    /// Arm the response cap, issue the request, wire the pump. Returns nullptr
+    /// (after a named failure) when no cap could be established: an unbounded body
+    /// must not be requested. `ctx` is kept until the reply finishes so handleReply
+    /// can dispatch on its route.
     QNetworkReply* startBounded(const QNetworkRequest& request,
                                 const std::optional<QByteArray>& postBody,
                                 CallContext ctx);
@@ -179,9 +162,9 @@ private:
     [[nodiscard]] static AuthFailureKind classifyHttpFailure(int status) noexcept;
     [[nodiscard]] static QString httpFailureReason(int status);
 
-    /// Full sentence for a non-2xx Clerk reply (T0341). A 429/430 uses its own
-    /// `Retry-After`; otherwise a bounded `errors[0].code` map applies; anything
-    /// else falls back to httpFailureReason(status). The body is never echoed.
+    /// Sentence for a non-2xx Clerk reply (T0341): 429/430 uses its `Retry-After`,
+    /// else a bounded `errors[0].code` map, else httpFailureReason(status). The
+    /// body is never echoed.
     [[nodiscard]] static QString failureReason(int status, const QByteArray& body,
                                                const QByteArray& retryAfterHeader);
     void emitFailure(AuthFailureKind kind, const QString& reason);
@@ -198,9 +181,8 @@ private:
     /// reply that already self-destructed via deleteLater().
     QList<QPointer<QNetworkReply>> inflight_;
 
-    /// One bounded reader per in-flight reply, drained from `readyRead` rather
-    /// than slurped in `finished()`. This is the response cap; the entry is erased
-    /// in handleReply and the whole map cleared in abortInflight().
+    /// One bounded reader per in-flight reply, drained from `readyRead` rather than
+    /// slurped in `finished()`. Erased in handleReply, cleared in abortInflight().
     QHash<QNetworkReply*, vc::suno::http::BodyReader> readers_;
 
     /// One context per in-flight reply, same lifecycle as readers_: retained

@@ -229,12 +229,10 @@ Result<void> EncoderSettings::validate() const {
         return Result<void>::err("CRF must be between 0 and 51");
     }
 
-    // Pixel format. Two combinations are certain rather than codec trivia, and
-    // both used to be silent: the recorder hardcoded yuv420p for every software
-    // encoder, so a settings file asking for anything else recorded 420p and
-    // said nothing (T0171). A hardware layout on a software codec is refused
-    // here; asking an encoder for a format it does not take now fails at
-    // avcodec_open2 with the format named.
+    // Pixel format. The recorder used to hardcode yuv420p for every software encoder,
+    // so a settings file asking otherwise recorded 420p silently (T0171). A hardware
+    // layout on a software codec is refused here; a format the encoder cannot take
+    // fails at avcodec_open2 with the format named.
     if (!video.isHardwareAccelerated() &&
         (video.pixelFormat == PixelFormat::NV12 ||
          video.pixelFormat == PixelFormat::P010LE)) {
@@ -261,14 +259,10 @@ EncoderSettings EncoderSettings::fromConfig() {
     settings.video.fps = recCfg.video.fps;
     settings.video.crf = recCfg.video.crf;
     settings.video.preset = encoderPresetFromSlug(recCfg.video.preset);
-    // The last two fields ConfigParsers used to drop on every save, because they
-    // were in no field table and serialize() rebuilds the whole document from
-    // structs. Persisting them is only half a fix: VideoRecorderFFmpeg reads
-    // VideoSettings::gopSize and ::bFrames, but nothing ever copied them across
-    // from config, so a persisted value that no code path consumed would be the
-    // "declaration counted as a feature" trap rather than a fix. gopSize 0 means
-    // auto -- the encoder substitutes fps * 2 -- and that is the default, so
-    // passing it through unchanged is the correct no-config behaviour.
+    // Two fields ConfigParsers used to drop on every save (no field table, and
+    // serialize() rebuilds from structs). Persisting alone would be the "declaration
+    // counted as a feature" trap, so they are also copied into VideoSettings, which
+    // VideoRecorderFFmpeg reads. gopSize 0 means auto (fps * 2) and is the default.
     settings.video.gopSize = recCfg.video.gopSize;
     settings.video.bFrames = recCfg.video.bFrames;
 
@@ -291,10 +285,9 @@ EncoderSettings EncoderSettings::fromConfig() {
     else
         settings.container = Container::MP4;
 
-    // An empty path means "use the configured output directory".  Build the
-    // name here (rather than only in the dialog) so the encoder receives the
-    // same concrete path that the UI will display after start.  Keep filename
-    // sanitization centralized in FileUtils.
+    // Empty path means "use the configured output directory". The name is built here,
+    // not only in the dialog, so the encoder gets the same concrete path the UI shows
+    // after start. Filename sanitisation stays in FileUtils.
     const auto outputDirectory = recCfg.outputDirectory.empty()
         ? file::dataDir() / "recordings"
         : recCfg.outputDirectory;

@@ -36,19 +36,14 @@ namespace vc {
 
 namespace {
 
-/// Every required body section, and whether it must be a table or an array of
-/// tables. A missing one is a refusal rather than a default: a receipt that lost
-/// a section has lost facts, and a job reconstructed from defaults would
-/// re-render something the user never asked for. Which sections are required is
-/// part of schema v1.
+/// Every required body section, and whether it is a table or an array of tables. A
+/// missing one is a refusal, not a default: a receipt that lost a section lost facts,
+/// and a job rebuilt from defaults re-renders something nobody asked for.
 ///
-/// `scenes` is the one array: it is a root-level `[[scenes]]`, so it *is* its own
-/// section rather than a key inside one. That is not a stylistic choice -- a
-/// reader that looks for `scenes` inside `[scenes]` finds nothing, because toml++
-/// emits an array-of-tables last (measured: `[audio] [job] [karaoke] [projectm]
-/// [receipt] [source] [video] [[scenes]] [[scenes]]`), and the resulting "valid
-/// receipt with zero scenes" is exactly the kind of quiet corruption a required
-/// section list exists to prevent.
+/// `scenes` is the one array (root-level `[[scenes]]`), so it is its own section:
+/// toml++ emits arrays-of-tables last (measured: [audio] [job] [karaoke] [projectm]
+/// [receipt] [source] [video] [[scenes]]), so a reader looking for a `scenes` key
+/// finds nothing and gets a "valid receipt with zero scenes".
 enum class SectionKind : u8 { Table, ArrayOfTables };
 
 struct RequiredSection {
@@ -67,13 +62,9 @@ constexpr std::array<RequiredSection, 8> kRequiredSections{{
     {SectionKind::Table, "receipt"},
 }};
 
-/// UTF-8 bytes of a path.
-///
-/// `fs::path::string()` narrows through the platform's *native* encoding, so on
-/// Windows a receipt written from a path with a non-ASCII component would be
-/// written in the ACP and read back as mojibake -- and a receipt that names the
-/// wrong file is worse than one that names none. `u8string()` is the only
-/// spelling that is UTF-8 on every platform.
+/// UTF-8 bytes of a path. `string()` narrows through the native encoding, so a
+/// Windows receipt from a non-ASCII path would be ACP and read back as mojibake —
+/// and a receipt naming the wrong file is worse than one naming none.
 [[nodiscard]] std::string utf8(const fs::path& path) {
     const std::u8string wide = path.u8string();
     return std::string(reinterpret_cast<const char*>(wide.data()), wide.size());
@@ -104,9 +95,8 @@ constexpr std::array<RequiredSection, 8> kRequiredSections{{
 
 /// Serialize the job as TOML. Pure; no header, no filesystem.
 ///
-/// `note` and the two timestamps are written even when empty rather than
-/// omitted, so every key of schema v1 is present in every file and a diff
-/// between two receipts shows a changed value rather than a vanished key.
+/// `note` and the timestamps are written even when empty, so every v1 key is present
+/// and a diff shows a changed value rather than a vanished key.
 [[nodiscard]] toml::table serialiseBody(const RenderJob& job) {
     toml::array scenesArr;
     for (const auto& scene : job.scenes) {
@@ -168,12 +158,9 @@ constexpr std::array<RequiredSection, 8> kRequiredSections{{
 
 // ── TOML body, read ──────────────────────────────────────────────────────────
 
-// Missing *keys* fall back to the caller's default; missing *sections* are a
-// refusal. That split is deliberate: rule 2 of the schema (minor bumps are
-// additive) requires a reader to tolerate a key it has never heard of, so
-// tolerance is the correct default and the required-section list is where the
-// fail-closed behaviour lives instead. The read shape -- `tbl[key]` then
-// `node.value<T>()` -- is the one `ConfigParsers.cpp` already established.
+// Missing keys fall back to the caller's default; missing sections are a refusal.
+// Rule 2 (minor bumps are additive) requires tolerating unknown keys, so
+// fail-closed lives in the required-section list instead.
 
 [[nodiscard]] std::string readString(const toml::table& tbl, std::string_view key,
                                      std::string fallback = {}) {
@@ -226,14 +213,12 @@ constexpr std::array<RequiredSection, 8> kRequiredSections{{
     return std::unexpected(JobError{std::move(kind), std::move(field), std::move(message)});
 }
 
-// ── Atomic write helpers ─────────────────────────────────────────────────────
+// ── Atomic write helpers ──
 //
-// Deliberately duplicated from `ConfigLoader.cpp`'s file-local
-// flushToDisk/replaceFile/discardTemp rather than promoted to `FileUtils.hpp`:
-// that file is not mine to edit, and those helpers log through `Logger` with a
-// hardcoded "Config save:" prefix, so all three callers would want their own
-// message anyway. The sequence and its two platform-specific details are
-// load-bearing and are reproduced exactly; see the writeReceipt comment.
+// Duplicated from ConfigLoader.cpp's file-local flushToDisk/replaceFile/discardTemp
+// on purpose: those log with a hardcoded "Config save:" prefix, and every caller
+// wants its own message. The sequence and its two platform details are reproduced
+// exactly — see the writeReceipt comment.
 
 void flushToDisk(const fs::path& path) {
 #ifdef Q_OS_WIN
@@ -390,10 +375,8 @@ fs::path RenderJob::receiptPath() const {
 }
 
 bool RenderJob::receiptCarriesPartialOutput() const noexcept {
-    // Byte count first, verdict second. A failed job that wrote nothing leaves
-    // nothing behind and must not be described as leaving a partial file; a
-    // "completed" job that wrote nothing but claims frames is caught at the
-    // write boundary in writeReceipt instead.
+    // Bytes first, verdict second: a failed job that wrote nothing leaves nothing,
+    // and a "completed" job claiming frames without bytes is caught in writeReceipt.
     return receipt.bytesWritten > 0 && receipt.outcome != RenderState::Completed;
 }
 
@@ -590,14 +573,10 @@ ReceiptDecode decodeReceipt(const std::string_view bytes) {
     try {
         root = toml::parse(bytes.substr(headerBytes));
     } catch (const std::exception& err) {
-        // `std::exception`, deliberately, not `toml::parse_error`. Measured on
-        // toml++ 3.4.0: a malformed *table header* (`[a!dio]`) throws a plain
-        // `std::runtime_error` -- "Error while parsing table header: expected ']',
-        // saw '!'" -- which is not derived from `toml::parse_error`, so the
-        // narrow catch `ConfigLoader.cpp` uses lets it escape. A receipt is a
-        // file on disk that anything can corrupt, so the guard here is the one
-        // that actually holds. Cost of the broad catch: one bad body produces
-        // `BadBody` with libav-style wording rather than a TOML class name.
+        // `std::exception`, not `toml::parse_error`: on toml++ 3.4.0 a malformed table
+        // header (`[a!dio]`) throws a plain std::runtime_error, which ConfigLoader.cpp's
+        // narrow catch lets escape. A receipt is a file anything can corrupt, so the
+        // broad catch is the one that holds.
         out.status = ReceiptStatus::BadBody;
         out.detail = std::string("TOML body is unreadable: ") + err.what();
         return out;

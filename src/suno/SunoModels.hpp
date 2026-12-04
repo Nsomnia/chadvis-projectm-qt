@@ -1,8 +1,7 @@
 #pragma once
-// SunoModels.hpp - value types mirroring the CAPTURED studio-api wire schema
-// (T1 Burp capture, Aug 2026). All snake_case names match the JSON keys 1:1;
-// parsing lives in ClipParser / SunoAccountManager, conversion to QVariantMap
-// lives in the QML bridge - these stay plain PODs.
+// SunoModels.hpp - PODs mirroring the CAPTURED studio-api wire schema ([T1], Burp
+// Aug 2026). snake_case names match the JSON keys 1:1. Parsing lives in ClipParser /
+// SunoAccountManager and QVariantMap conversion in the QML bridge; these stay PODs.
 
 #include <optional>
 #include <algorithm>
@@ -69,35 +68,24 @@ struct SunoClip {
     bool is_trashed{false};
     bool is_public{false};
 
-    // ── Download product entitlement (captured, and previously discarded) ─────
-    // Both fields ride on the same clip object as `media_urls`. They are the
-    // server's own answer to "may this account use Suno's DOWNLOAD PRODUCT for
-    // this clip" — the flag the site's Download button is gated on.
+    // Download-product entitlement, captured on the same object as `media_urls`:
+    // whether this account may use Suno's metered DOWNLOAD PRODUCT for this clip.
+    // Measured 2026-10-05 over 40 authenticated clips: false in 36, with
+    // `download_disabled_reason` set ("remix_contest") on only 4 of them.
     //
-    // Evidence (2026-10-05, measured against two authenticated captured feed
-    // bodies, 40 clips): `is_download_unlocked` was **false in 36 of 40**, and
-    // `download_disabled_reason` was `"remix_contest"` on 4 of those 40. 32
-    // clips are locked carrying NO reason at all. A third-party report describes
-    // a metered per-plan monthly download allowance ("one song = one download,
-    // regardless of format"); that is `[LEAD]`-grade and is NOT asserted as the
-    // explanation anywhere.
+    // NOT a veto on the streamed media. Read as one, it refused 36/40 clips before a
+    // fetch and killed the play surface: this client plays the progressive asset the
+    // account already streams (unsigned, captured CloudFront host), decrypted with
+    // the clip's own content key. The meter belongs to
+    // `GET /api/download/clip/{id}`, which this client never calls.
     //
-    // NOT a veto on the streamed media. This was read as one, and it refused
-    // 36/40 clips before a byte was fetched — the whole play surface was dead.
-    // The media this client fetches is the progressive asset the account already
-    // streams (unsigned, from the captured CloudFront host), decrypted locally
-    // with the clip's own content key; the meter belongs to
-    // `GET /api/download/clip/{id}`, which this client never calls. See
-    // `SunoDownloader::downloadProductLock` for the full argument.
-    //
-    // `std::optional` rather than a plain bool on purpose. A plain `bool`
-    // cannot distinguish "the server said no" from "this payload never carried
-    // the field", and only the former is a lock. Absent reads as no lock, and
-    // that is pinned from both directions by test_DownloadEntitlement.cpp.
+    // `std::optional` because a plain bool cannot tell "the server said no" from
+    // "the field was absent", and only the former is a lock. Absent reads as no
+    // lock; test_DownloadEntitlement.cpp pins both directions.
     std::optional<bool> is_download_unlocked;
 
-    /// Why the server locked it, when it says. Empty means either "unlocked" or
-    /// "locked with no stated reason" — `is_download_unlocked` disambiguates.
+    /// Why the server locked it, when it says. Empty means unlocked, or locked with
+    /// no stated reason - `is_download_unlocked` disambiguates.
     std::string download_disabled_reason;
 
     SunoMetadata metadata;
@@ -110,7 +98,7 @@ struct SunoClip {
     }
 };
 
-// ── GET /api/session/ payload subset ────────────────────────────────────────
+// GET /api/session/ payload subset
 
 struct SunoUserSummary {
     std::string email;
@@ -147,7 +135,7 @@ struct SunoModelInfo {
     std::vector<std::string> badges;
 };
 
-// ── GET /api/billing/info/ payload subset ───────────────────────────────────
+// GET /api/billing/info/ payload subset
 
 struct SunoPlanInfo {
     std::string plan_key;
@@ -167,51 +155,34 @@ struct SunoBillingInfo {
     SunoPlanInfo plan;
     i64 credit_pack_count{0};
 
-    // ── App HAR 2026-11-26 [T1]: four more keys on the SAME body ─────────────
-    //   subscription_platform  "stripe"
-    //   is_past_due            false
-    //   subscription_anchor    "2026-11-13T06:12:58Z"
-    //   download_credit_packs  [{id, amount, price_amount, price_currency_code}]
-    //   visual_credit_packs    [ … same shape … ]
+    // App HAR 2026-11-26 [T1], four more keys on the same body:
+    //   subscription_platform "stripe", is_past_due, subscription_anchor,
+    //   download_credit_packs [{id, amount, price_amount, price_currency_code}],
+    //   visual_credit_packs [same shape]
     //
-    // `download_credit_packs` is the find that matters, because it SETTLES a
-    // question this tree has been hedging: the amounts sold are 1/3/5/10
-    // downloads at 2.99/8.95/14.95/29.90 USD. Suno therefore meters DOWNLOADS
-    // and sells them in packs, separately from generation `credits`. The metered
-    // download product is [T1] now, not [LEAD] -- see the `is_download_unlocked`
-    // comment on SunoClip below.
+    // `download_credit_packs` settles a long-hedged question: Suno sells 1/3/5/10
+    // downloads at 2.99/8.95/14.95/29.90 USD, so downloads are metered and billed in
+    // packs, separately from generation credits. The download product is [T1] now.
     //
-    // Recorded, NOT consumed. These are OFFERS (a price list), not balances, and
-    // this client never buys one: it fetches the progressive asset the account
-    // already streams and decrypts it locally, so the download meter is never
-    // touched.
+    // Recorded, never consumed: these are OFFERS, not balances, and this client never
+    // buys one (see the `is_download_unlocked` note above).
     bool is_past_due{false};
     std::string subscription_platform; // "stripe"
     std::string subscription_anchor;   // ISO timestamp the cycle anchors on
     i64 download_pack_offer_count{0};  // size of download_credit_packs
     i64 visual_pack_offer_count{0};    // size of visual_credit_packs
 
-    // ── The PlanFeature entitlement plane ─────────────────────────────────────
-    // `accessible_features` from the SAME `/api/billing/info/` reply. This is one
-    // of seven independent gating planes and it was being discarded, like the
-    // server flag map was two rounds ago.
+    // `accessible_features` from the same reply: the per-plan entitlement plane, one
+    // of seven independent gating planes, previously discarded. Not redundant with
+    // credits, plan or any server flag - the three tiers carry genuinely different
+    // sets (Premier holds 20; `convert_audio` is Pro-only; Premier adds `studio`), so
+    // this is the one plane that can say "your plan does not include this".
     //
-    // It is NOT redundant with `credits`, `plan`, or any server flag: it is the
-    // per-plan feature entitlement, and the corpus shows the three plan tiers
-    // carry genuinely different sets (a Premier account holds 20; `convert_audio`
-    // is in the Pro set and absent from Premier's, while Premier adds `studio`).
-    // That makes it the one plane that can say "your plan does not include this"
-    // rather than "this is switched off right now".
+    // Raw strings on purpose: server-owned data, not code. A hardcoded list would
+    // miss whatever Suno adds next.
     //
-    // Kept as raw strings rather than a closed enum deliberately. It is
-    // SERVER-OWNED DATA, not code: a hardcoded list would miss any feature Suno
-    // adds, which is the same stale-snapshot mistake as baking in the flag names.
-    // The catalog is `constexpr`; this is the account's answer to it.
-    ///
-    /// Measured shape (2026-10-05, one authenticated body): a flat array of
-    /// objects each carrying a single `name` string. **20 entries**, not the 22
-    /// earlier summaries claimed — the number came from a secondary description
-    /// and the bytes disagree, so the bytes won.
+    // Measured shape 2026-10-05: a flat array of objects each with one `name`,
+    // 20 entries (an earlier secondary summary said 22; the bytes disagreed).
     std::vector<std::string> accessible_features;
 
     [[nodiscard]] bool hasFeature(std::string_view feature) const;

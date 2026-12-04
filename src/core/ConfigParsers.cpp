@@ -1,34 +1,24 @@
 /**
  * @file ConfigParsers.cpp
- * @brief TOML parsing and serialization logic.
+ * @brief TOML parsing and serialization.
  *
- * Field tables are the single source of truth: every TOML key appears exactly
- * once in a section table and expands into BOTH parse and serialize code via
- * VC_PARSE_FIELD / VC_SER_FIELD. Parse fallbacks are read from a
- * default-constructed config struct, so parser defaults can never drift from
- * the initializers in ConfigData.hpp (the source of truth).
+ * Each TOML key appears once in a section table and expands into BOTH parse and
+ * serialize code (VC_PARSE_FIELD / VC_SER_FIELD); parse fallbacks come from a
+ * default-constructed struct, so they cannot drift from ConfigData.hpp.
  *
- * @section UnknownKeys
- * serialize REBUILDS the root table from the structs, so a key that is not in
- * a field table (and not one of the five hand-handled keys below) does not
- * survive a save. That is a deliberate, tested decision rather than an
- * accident -- see tests/unit/core/test_ConfigLoader.cpp. The keys handled by
- * hand are `visualizer.preset_path`, `visualizer.texture_paths`,
- * `recording.output_directory`, `suno.download_path` and
- * `suno.download_format`, each because its parse side needs different
- * fallback behaviour from a plain `get`.
+ * serialize REBUILDS the root table from the structs, so a key with no table
+ * entry does not survive a save — deliberately, and tested in
+ * tests/unit/core/test_ConfigLoader.cpp. So: a struct member with no table entry
+ * is a value that vanishes on the next save, silently. Four shipped that way
+ * (gopSize, bFrames, sampleRate, channels) and nobody noticed, because a default
+ * is indistinguishable from a value that round-tripped.
  *
- * The corollary is the rule to remember when adding a field: a struct member
- * with no table entry is a value that vanishes on the next save, silently and
- * with no warning. Four such members shipped -- `VideoEncoderConfig::gopSize`
- * and `bFrames`, `AudioEncoderConfig::sampleRate` and `channels` -- and because
- * their defaults were already the values anyone would have configured, nothing
- * observable changed and the loss was invisible.
+ * Hand-handled (own fallback logic, not in a table): `visualizer.preset_path`,
+ * `visualizer.texture_paths`, `recording.output_directory`, `suno.download_path`,
+ * `suno.download_format`.
  *
- * @section Secrets
- * `suno.token` and `suno.cookie` are parse-only. See
- * CHADVIS_SUNO_LEGACY_SECRET_FIELDS for why they are not in the serialized
- * table at all.
+ * `suno.token` and `suno.cookie` are parse-only; see
+ * CHADVIS_SUNO_LEGACY_SECRET_FIELDS.
  */
 #include "ConfigParsers.hpp"
 #include <QDir>
@@ -60,8 +50,8 @@ Vec2 parseVec2(const toml::table& tbl, Vec2 defaultVal = {}) {
 }
 
 fs::path expandPath(std::string_view path) {
-    // QDir::homePath() instead of getenv("HOME"): honors USERPROFILE on
-    // Windows and needs no environment variable to be set.
+    // QDir::homePath(), not getenv("HOME"): honors USERPROFILE on Windows and
+    // needs no variable to be set.
     const QByteArray home = QDir::homePath().toUtf8();
     std::string p(path);
     if (p == "~") {
@@ -72,10 +62,9 @@ fs::path expandPath(std::string_view path) {
     return fs::path(p);
 }
 
-/// The inverse of expandPath, for everything the serializer writes: a path
-/// under $HOME is stored as `~/...` so a config file stays portable across
-/// machines and users. Anything outside $HOME stays absolute -- there is no
-/// portable spelling for it, and inventing one would be a lie (T0070).
+/// Inverse of expandPath, for everything the serializer writes: a path under
+/// $HOME becomes `~/...` so the file stays portable. Outside $HOME it stays
+/// absolute — there is no portable spelling, and inventing one would be a lie.
 std::string portablePath(const fs::path& path) {
     if (path.empty()) return {};
     const fs::path home(QDir::homePath().toStdString());
@@ -86,13 +75,9 @@ std::string portablePath(const fs::path& path) {
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// Per-section field tables.
-// Contract for expansion sites:
-//   - `t`   : pointer to this section's toml::table (parse only)
-//   - `obj` : the config object being read/written
-//   - `def` : default-constructed instance of obj's type (parse only)
-//
-// TYPE tags: STR BOOL U32 I32 F32 PATH COLOR
+// Per-section field tables. Expansion sites see: `t` (this section's
+// toml::table, parse only), `obj` (config object), `def` (default instance,
+// parse only). TYPE tags: STR BOOL U32 I32 F32 PATH COLOR
 // ─────────────────────────────────────────────────────────────────────
 
 #define CHADVIS_AUDIO_FIELDS(X)                                                                    \
@@ -127,12 +112,8 @@ std::string portablePath(const fs::path& path) {
     X("container", container, STR)                                                                 \
     X("quantum_frames", quantumFrames, U32)
 
-// gop_size and b_frames were absent from this table for the life of the project,
-// which meant ConfigParsers::serialize -- which rebuilds the whole root table
-// from the structs, so anything not in a table does not survive a save --
-// silently dropped both on every save. Same class of bug as `[recording.video]`
-// being emitted empty, and the reason it went unnoticed is the same: a default
-// value is indistinguishable from a value that round-tripped.
+// gop_size and b_frames were missing from this table for the life of the project,
+// so serialize silently dropped both on every save (defaults hid the loss).
 #define CHADVIS_VIDEO_FIELDS(X)                                                                    \
     X("codec", codec, STR)                                                                         \
     X("crf", crf, U32)                                                                             \
@@ -144,9 +125,8 @@ std::string portablePath(const fs::path& path) {
     X("gop_size", gopSize, U32)                                                                    \
     X("b_frames", bFrames, U32)
 
-// sample_rate and channels are the encoder's OUTPUT spec, not the source
-// file's -- see the note on AudioEncoderConfig. Absent from this table for the
-// same reason and with the same consequence as gop_size / b_frames above.
+// sample_rate and channels are the encoder's OUTPUT spec, not the source file's
+// (see AudioEncoderConfig); same past bug as gop_size / b_frames above.
 #define CHADVIS_REC_AUDIO_FIELDS(X)                                                                \
     X("codec", codec, STR)                                                                         \
     X("bitrate", bitrate, U32)                                                                     \
@@ -192,20 +172,13 @@ std::string portablePath(const fs::path& path) {
     X("debug_lyrics", debugLyrics, BOOL)                                                           \
     X("debug_lyrics_file", debugLyricsFile, PATH)
 
-// Legacy Clerk credential -- READ ONLY, and deliberately not part of
-// CHADVIS_SUNO_FIELDS.
-//
-// This table is expanded by parseSuno and by nothing else. Splitting it out is
-// what makes "the serializer cannot emit a secret" a structural property rather
-// than a convention: serialize expands CHADVIS_SUNO_FIELDS, and there is no
-// expansion left that reaches `token` or `cookie`. Do not merge the two tables
-// back together to "simplify" them, and do not add a new secret here -- a new
-// secret belongs in CredentialStore, never in config.toml.
-//
-// Values found here are used once, by SunoClient's startup migration into
-// CredentialStore. Because serialize rebuilds the entire file, the first save
-// after this fix removes them from disk; parseSuno logs a warning when it sees
-// one so that is never silent.
+// Legacy Clerk credential — READ ONLY, deliberately not part of
+// CHADVIS_SUNO_FIELDS. Only parseSuno expands this table, which is what makes
+// "the serializer cannot emit a secret" structural rather than a convention: do
+// not merge the two tables, and never add a secret here (it belongs in
+// CredentialStore).
+// SunoClient's startup migration reads these once into CredentialStore; the next
+// save drops them from disk, and parseSuno warns when it sees one.
 #define CHADVIS_SUNO_LEGACY_SECRET_FIELDS(X)                                                       \
     X("token", token, STR)                                                                         \
     X("cookie", cookie, STR)
@@ -230,16 +203,14 @@ std::string portablePath(const fs::path& path) {
 #define VC_SER_PATH(key, member) out.insert(key, portablePath(obj.member));
 #define VC_SER_COLOR(key, member) out.insert(key, obj.member.toHex());
 
-// ── Unknown-key warning expansion (T0208) ────────────────────────────
-// The key argument is already a string literal; `#key` would stringify it a
-// second time ("\"buffer_size\""), no key would ever match, and every load
-// would warn about every valid key. Pass it through.
+// ── Unknown-key warning expansion (T0208) ──
+// The key argument is already a string literal; `#key` would double-stringify it
+// ("\"buffer_size\""), so no key would ever match. Pass it through.
 #define VC_KEY_NAME(key, member, TYPE) key,
 
 namespace {
-// T0208: a typo'd config key silently yields the default and vanishes on the
-// next save. Warn once per unknown key so the user learns their config did
-// not do what they thought it did.
+// A typo'd key silently yields the default and vanishes on the next save; warn
+// once per unknown key (T0208).
 void warnUnknownKeys(const toml::table& t, std::string_view section,
                      std::initializer_list<std::string_view> known) {
     for (const auto& [key, node] : t) {
@@ -283,10 +254,8 @@ void ConfigParsers::clampVisualizer(VisualizerConfig& cfg) {
 void ConfigParsers::parseVisualizer(const toml::table& tbl, VisualizerConfig& cfg) {
     auto* t = tbl["visualizer"].as_table();
 
-    // preset_path intentionally keeps a runtime fallback instead of the empty
-    // struct default. An absent key or an explicit empty string ('' in TOML)
-    // both mean "auto-detect the system presets dir" via FileUtils; only a
-    // non-empty configured path is used literally.
+    // Absent key and explicit empty string ('' in TOML) both mean "auto-detect
+    // the system presets dir" via FileUtils; only a non-empty path is literal.
     const std::string rawPresetPath = t ? get(*t, "preset_path", std::string()) : std::string();
     cfg.presetPath = rawPresetPath.empty() ? file::presetsDir() : expandPath(rawPresetPath);
 
@@ -305,15 +274,14 @@ void ConfigParsers::parseVisualizer(const toml::table& tbl, VisualizerConfig& cf
         }
     }
 
-    // preset_path / texture_paths are hand-handled above (custom fallback),
-    // so they are known keys even though they are not in the field table.
+    // Hand-handled above (custom fallback), so known keys despite no table entry.
     warnUnknownKeys(*t, "visualizer",
                     {"preset_path", "texture_paths", CHADVIS_VISUALIZER_FIELDS(VC_KEY_NAME)});
 }
 
 namespace {
-// T0209: the encoder only knows these. Warn, don't clobber -- a future
-// FFmpeg may accept more, and the error at record time names the codec.
+// The encoder only knows these; warn, don't clobber (T0209). A future FFmpeg may
+// accept more, and the record-time error names the codec anyway.
 bool isKnownValue(std::string_view v, std::initializer_list<std::string_view> known) {
     return std::find(known.begin(), known.end(), v) != known.end();
 }
@@ -345,8 +313,8 @@ void ConfigParsers::validateRecording(RecordingConfig& cfg) {
 }
 
 void ConfigParsers::validateKeyboard(KeyboardConfig& cfg) {
-    // T0209: an empty shortcut silently never fires. (Full key-name
-    // validation would need QKeySequence/QtGui; the parser stays QtCore.)
+    // An empty shortcut silently never fires (T0209). Full validation would need
+    // QKeySequence/QtGui; the parser stays QtCore.
     auto check = [](std::string_view name, const std::string& key) {
         if (key.empty()) LOG_WARN("Empty keyboard shortcut for '{}' -- it will never fire", name);
     };
@@ -369,13 +337,10 @@ void ConfigParsers::clampVideoEncoder(VideoEncoderConfig& cfg) {
     cfg.width = (std::clamp(cfg.width, 160u, 7680u) + 1) & ~1u;
     cfg.height = (std::clamp(cfg.height, 120u, 4320u) + 1) & ~1u;
     cfg.fps = std::clamp(cfg.fps, 10u, 120u);
-    // 0 means "let the encoder choose" for gop_size -- VideoRecorderFFmpeg
-    // substitutes fps * 2 -- so 0 must survive untouched and only an absurd
-    // value is pulled back to auto. b_frames is bounded absolutely rather
-    // than against gop_size: gop_size 0 means "auto", and clamping against it
-    // would silently disable B-frames for every user who left the GOP alone,
-    // which is a behaviour change masquerading as validation. 16 is generous
-    // (x264's own default is 3) and beyond it no decoder gains anything.
+    // gop_size 0 means "auto" (VideoRecorderFFmpeg substitutes fps * 2), so only
+    // an absurd value is pulled back. b_frames is bounded absolutely, not against
+    // gop_size: clamping to an auto GOP would silently disable B-frames. 16 is
+    // generous (x264 defaults to 3) and nothing past it helps.
     cfg.gopSize = cfg.gopSize > 600u ? 0u : cfg.gopSize;
     cfg.bFrames = std::min(cfg.bFrames, 16u);
 }
@@ -390,18 +355,15 @@ void ConfigParsers::parseRecording(const toml::table& tbl, RecordingConfig& cfg)
         CHADVIS_RECORDING_FIELDS(VC_PARSE_FIELD)
     }
 
-    // T0402(a). "Frames per interleave turn": 1 is the live-visualizer value and
-    // 8 the render default, so 0 is a typo rather than an intention, and an
-    // unbounded value would hold a job turn for minutes -- at the measured
-    // 31.4 ms/frame, 32 frames is one second of cancel latency. Clamped here
-    // rather than at the executor so a hand-edited config cannot reach it.
+    // "Frames per interleave turn" (T0402a): 1 live, 8 render, so 0 is a typo and
+    // an unbounded value holds a job turn for minutes (31.4 ms/frame measured =>
+    // 32 frames is one second of cancel latency). Clamped here, not at the
+    // executor, so a hand-edited config cannot reach it.
     cfg.quantumFrames = std::clamp(cfg.quantumFrames, 1u, 32u);
 
-    // T0210: single default. The struct default is empty; loadDefault()'s
-    // resolveFirstRunPaths sets <dataDir>/recordings for fresh installs, and
-    // this fallback covers configs that omit the key -- including the shipped
-    // template, which declares the key empty rather than hardcoding a path.
-    // ~/Videos/ChadVis is gone.
+    // T0210: one default. Struct default is empty; loadDefault() sets
+    // <dataDir>/recordings on first run, and this covers configs that omit the key
+    // (including the shipped template). ~/Videos/ChadVis is gone.
     const auto outputDir = get(*t, "output_directory", std::string());
     cfg.outputDirectory = outputDir.empty()
             ? file::dataDir() / "recordings"
@@ -426,23 +388,18 @@ void ConfigParsers::parseRecording(const toml::table& tbl, RecordingConfig& cfg)
         CHADVIS_REC_AUDIO_FIELDS(VC_PARSE_FIELD)
 
         cfg.audio.bitrate = std::clamp(cfg.audio.bitrate, 64u, 640u);
-        // The output spec, so these are the rates and layouts the encoder is
-        // *opened* at rather than anything read off an input -- see the note on
-        // AudioEncoderConfig. Two is the channel cap and it is not a taste
-        // decision: AudioQueue::AudioFrame is stereo-only, so a wider stream
-        // could not reach a consumer intact.
-        //
-        // The rate bounds follow the material this project actually renders:
-        // AudioQueue feeds 48 kHz, the lowest rate the decoder is tested against
-        // is 8 kHz, and nothing above 192 kHz is supported by any codec in the
-        // output set. Below 8 kHz a value is a typo rather than an intention --
-        // swr would accept 1000 Hz and produce a file no one can use.
+        // Output spec: rates/layouts the encoder is *opened* at, not anything read
+        // off an input. Two channels is a hard cap — AudioQueue::AudioFrame is
+        // stereo-only, so wider could not reach a consumer intact.
+        // Bounds follow the material rendered: 48 kHz in, 8 kHz the lowest tested,
+        // 192 kHz above anything in the output codecs. swr would accept 1000 Hz
+        // and produce an unusable file.
         cfg.audio.sampleRate = std::clamp(cfg.audio.sampleRate, 8000u, 192000u);
         cfg.audio.channels = std::clamp(cfg.audio.channels, 1u, 2u);
     }
 
-    // output_directory is hand-handled (legacy fallback); video/audio are
-    // subtables checked against their own tables above.
+    // output_directory is hand-handled (legacy fallback); video/audio subtables
+    // are checked against their own tables above.
     warnUnknownKeys(*t, "recording",
                     {"output_directory", "video", "audio",
                      CHADVIS_RECORDING_FIELDS(VC_KEY_NAME)});
@@ -472,8 +429,8 @@ void ConfigParsers::parseOverlay(const toml::table& tbl, OverlayConfig& cfg) {
                 element.animationSpeed = get(*elemTbl, "animation_speed", 1.0f);
                 element.anchor = get(*elemTbl, "anchor", std::string("left"));
                 element.visible = get(*elemTbl, "visible", true);
-                // T0209: an out-of-range opacity/font size silently misrenders;
-                // an unknown anchor silently falls back in the renderer.
+                // Out-of-range opacity/font size silently misrenders; an unknown
+                // anchor silently falls back in the renderer (T0209).
                 element.opacity = std::clamp(element.opacity, 0.0f, 1.0f);
                 element.fontSize = std::clamp(element.fontSize, 8u, 256u);
                 element.animationSpeed = std::clamp(element.animationSpeed, 0.1f, 10.0f);
@@ -530,8 +487,8 @@ void ConfigParsers::parseSuno(const toml::table& tbl, SunoConfig& cfg) {
     auto& obj = cfg;
     CHADVIS_SUNO_FIELDS(VC_PARSE_FIELD)
 
-    // Read-only. The serializer has no expansion reaching these two members,
-    // so this is the only place a raw Clerk credential is ever read.
+    // Read-only: no serializer expansion reaches these, so this is the only place
+    // a raw Clerk credential is ever read.
     CHADVIS_SUNO_LEGACY_SECRET_FIELDS(VC_PARSE_FIELD)
     if (!cfg.token.empty() || !cfg.cookie.empty()) {
         LOG_WARN("Config [suno] still carries a legacy {}: it is used once to migrate into "
@@ -545,8 +502,8 @@ void ConfigParsers::parseSuno(const toml::table& tbl, SunoConfig& cfg) {
     auto fmtStr = get(*t, "download_format", std::string("mp3"));
     cfg.downloadFormat = (fmtStr == "wav") ? SunoDownloadFormat::WAV : SunoDownloadFormat::MP3;
 
-    // download_path/download_format are hand-handled (path expansion + enum
-    // mapping); token/cookie are legacy parse-only secrets (migrated once).
+    // download_path/download_format are hand-handled (path expansion, enum
+    // mapping); token/cookie are legacy parse-only secrets.
     warnUnknownKeys(*t, "suno",
                     {"download_path", "download_format", "token", "cookie",
                      CHADVIS_SUNO_FIELDS(VC_KEY_NAME)});
@@ -574,9 +531,8 @@ toml::table ConfigParsers::serialize(const AudioConfig& audio, const VisualizerC
         toml::array pathsArr;
         for (const auto& p : visualizer.texturePaths)
             pathsArr.push_back(portablePath(p));
-        // An auto-detected directory is written back as '' so the next machine
-        // (or the next launch, after an uninstall) re-detects instead of
-        // inheriting this machine's absolute path (T0070).
+        // An auto-detected directory is written back as '' so the next machine or
+        // launch re-detects instead of inheriting this absolute path (T0070).
         out.insert("preset_path",
                    visualizer.presetPath == file::presetsDir()
                            ? std::string()
@@ -586,16 +542,12 @@ toml::table ConfigParsers::serialize(const AudioConfig& audio, const VisualizerC
     }
 
     {
-        // VC_SER_* expands to `out.insert(...)`, so the destination table has to
-        // be named `out` -- which is why the section table is `recordingOut` and
-        // each group shadows the name. This used to build the two encoder
-        // sub-tables in tables named `videoOut`/`audioOut`, which the macro never
-        // touched: both sub-tables were written EMPTY, and every encoder key went
-        // flat into [recording] instead, where video.codec and audio.codec
-        // collided on one key. The parser then read an empty [recording.video]
-        // and reset every encoder setting to its struct default, so no codec,
-        // crf, resolution, fps, preset or bitrate survived a save. Pinned by
-        // TestConfigLoader::roundTripPreservesEveryField.
+        // VC_SER_* expands to `out.insert(...)`, so the destination must be named
+        // `out` — hence `recordingOut` and the per-group shadowing. Naming them
+        // `videoOut`/`audioOut` once wrote both sub-tables EMPTY and flattened
+        // every encoder key into [recording], where video.codec and audio.codec
+        // collided; the parser then reset every encoder setting to its default.
+        // Pinned by TestConfigLoader::roundTripPreservesEveryField.
         toml::table recordingOut;
         {
             toml::table out;

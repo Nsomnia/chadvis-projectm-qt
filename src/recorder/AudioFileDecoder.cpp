@@ -1,11 +1,8 @@
 // AudioFileDecoder.cpp - the file->PCM half of the offline render bridge.
 //
-// The design rationale, the measurements behind it, and the two libav traps this
-// file deliberately does not fall into (frame_size, and the ch_layout finding that
-// turned out not to be a bug) all live in AudioFileDecoder.hpp. Read that first.
-//
-// No logging here on purpose: every failure is a returned DecodeError, and this
-// class has no business choosing a level for its caller.
+// Rationale, measurements, and the two libav traps (frame_size, ch_layout) are in
+// AudioFileDecoder.hpp. No logging here on purpose: every failure is a returned
+// DecodeError, and choosing a log level is the caller's business.
 
 #include "recorder/AudioFileDecoder.hpp"
 
@@ -150,10 +147,8 @@ struct AudioFileDecoder::Impl {
     }
 
     /// Build the error, remember it, and decide whether it ends the stream.
-    /// `NotOpen` is the one kind that is a caller mistake rather than a decode
-    /// failure, so it alone leaves `outcome` alone. `what` is taken by value
-    /// because several call sites build it with string concatenation, and a
-    /// `std::string_view` parameter would dangle on every one of them.
+    /// `NotOpen` alone leaves `outcome` alone: it is a caller mistake, not a decode
+    /// failure. `what` is by value because call sites build it by concatenation.
     std::expected<void, DecodeError> fail(DecodeErrorKind kind, std::string what, int avCode = 0) {
         DecodeError error;
         error.kind = kind;
@@ -179,11 +174,9 @@ struct AudioFileDecoder::Impl {
 };
 
 std::expected<void, DecodeError> AudioFileDecoder::Impl::buildResampler() {
-    // AV_SAMPLE_FMT_FLT is *packed*, so `out` is one pointer. The input layout,
-    // sample format and rate come from the opened decoder context rather than from
-    // the stream's codecpar: the context is what avcodec_receive_frame will
-    // actually produce, and for a decoder with a bitstream or hardware variant
-    // those differ.
+    // AV_SAMPLE_FMT_FLT is packed, so `out` is one pointer. Input layout, format and
+    // rate come from the opened decoder context, not codecpar: the context is what
+    // avcodec_receive_frame produces, and they differ for bitstream/hardware variants.
     av_channel_layout_default(&outLayout, static_cast<int>(spec.channels));
 
     SwrContext* raw = nullptr;
@@ -199,21 +192,16 @@ std::expected<void, DecodeError> AudioFileDecoder::Impl::buildResampler() {
         return fail(DecodeErrorKind::ResamplerFailed, "swr_alloc_set_opts2 failed", allocated);
     }
 
-    // Mono -> stereo at unity, stereo -> mono by averaging, and both must happen
-    // BEFORE swr_init.
+    // Mono -> stereo at unity, stereo -> mono by averaging, both BEFORE swr_init.
     //
-    // Two measured reasons. First, libswresample's default mono->stereo matrix
-    // multiplies by 1/sqrt(2) -- a mono DC of 0.5f arrives as exactly
-    // 0.353553385f, bit-identical to 0.5f * 0.70710678118654752440f -- because
-    // it treats the source as a centre channel. That is 3 dB down, and
-    // AudioQueue::pushInternal duplicates mono at unity (AudioQueue.hpp:215-218),
-    // so leaving the default in place would make every mono source quieter
-    // through the decoder than through playback. Second, FFmpeg's own header says
-    // the context must be "allocated, not yet initialized" for swr_set_matrix.
+    // libswresample's default mono->stereo multiplies by 1/sqrt(2) (a mono DC of
+    // 0.5f arrives as 0.353553385f, i.e. 3 dB down) because it treats the source as
+    // a centre channel; AudioQueue duplicates mono at unity, so mono would be quieter
+    // through the decoder than through playback. swr_set_matrix requires an
+    // "allocated, not yet initialized" context.
     //
-    // stride 1 with {1, 1}: matrix[i + stride * o] is the weight of input i in
-    // output o, so out0 = 1*in0 and out1 = 1*in0. Measured: restores bit-exact
-    // 0.5f with L == R for every frame.
+    // stride 1 with {1, 1}: matrix[i + stride * o] weights input i in output o, so
+    // out0 = out1 = in0. Measured: bit-exact 0.5f with L == R every frame.
     if (inChannels == 1 && spec.channels == 2) {
         const double unity[2] = {1.0, 1.0};
         const int matrixed = swr_set_matrix(raw, unity, 1);
@@ -222,13 +210,10 @@ std::expected<void, DecodeError> AudioFileDecoder::Impl::buildResampler() {
             return fail(DecodeErrorKind::ResamplerFailed, "swr_set_matrix failed", matrixed);
         }
     } else if (inChannels == 2 && spec.channels == 1) {
-        // The mirror case, and its default is wrong in the other direction: the
-        // same 1/sqrt(2) per channel makes a correlated stereo DC of 0.5f arrive
-        // as 0.70710677f, i.e. 3 dB *louder* than the source. RenderJob permits
-        // this (job.audioChannels 1..2), so it is reachable, not hypothetical.
-        // (0.5, 0.5) is the inverse of the duplication above -- a stereo file
-        // whose channels agree survives at its own amplitude, and L=0.5/R=0.25
-        // lands on exactly 0.375. Measured, both bit-exact.
+        // The mirror case, wrong the other way: 1/sqrt(2) per channel makes a
+        // correlated stereo DC of 0.5f arrive as 0.70710677f, 3 dB *louder*
+        // (job.audioChannels 1..2 makes this reachable). (0.5, 0.5) inverts it: L==R
+        // keeps its amplitude, 0.5/0.25 lands on exactly 0.375. Measured bit-exact.
         const double average[2] = {0.5, 0.5};
         const int matrixed = swr_set_matrix(raw, average, 1);
         if (matrixed < 0) {
@@ -237,13 +222,10 @@ std::expected<void, DecodeError> AudioFileDecoder::Impl::buildResampler() {
         }
     }
 
-    // Engine selection, same ordering constraint as the matrix above and for the
-    // same reason: options are settable only while the context is allocated and
-    // not yet initialized. This is the one resampler in the tree that genuinely
-    // *rate*-converts -- an arbitrary source rate becomes spec.sampleRate -- so it
-    // is the one whose passband soxr improves. The call cannot fail the decode:
-    // a refusal leaves libswresample's own resampler in place (measured) and
-    // applyEngine has already logged why.
+    // Engine selection, same ordering constraint as the matrix. This is the one
+    // resampler in the tree that really rate-converts, so it is the one soxr's
+    // passband helps. Cannot fail the decode: a refusal leaves libswresample's own
+    // resampler in place (measured), already logged by applyEngine.
     applyEngine(raw, "AudioFileDecoder");
 
     if (const int inited = swr_init(raw); inited < 0) {
@@ -281,17 +263,12 @@ std::expected<void, DecodeError> AudioFileDecoder::Impl::resampleFrame(AVFrame& 
 
     scratch.assign(static_cast<usize>(capacity) * spec.channels, 0.0f);
     u8* outPlanes[1] = {reinterpret_cast<u8*>(scratch.data())};
-    // extended_data, never data[0]: a planar codec (FLAC, most AAC) has one
-    // pointer per plane there and swr expects the array, so passing data[0] would
-    // read only the first plane.
+    // extended_data, never data[0]: a planar codec (FLAC, most AAC) has one pointer
+    // per plane and swr wants the array.
     //
-    // swr_convert takes `const uint8_t**`: a mutable array of const-data
-    // pointers. Casting extended_data to `const u8* const*` expresses the right
-    // qualification, but it cannot convert further to `const uint8_t**` --
-    // dropping the intermediate constness is a hard error, not just a warning.
-    // Copy the plane pointers into a local mutable array instead of casting
-    // constness away. One entry per channel when the input is planar, one when
-    // packed.
+    // swr_convert takes `const uint8_t**`, which `const u8* const*` cannot convert
+    // to — dropping intermediate constness is a hard error. Copy the plane pointers
+    // into a local mutable array: one entry per channel when planar, one when packed.
     const int inPlanes = av_sample_fmt_is_planar(static_cast<AVSampleFormat>(decoded.format))
                              ? decoded.ch_layout.nb_channels
                              : 1;
@@ -333,11 +310,10 @@ std::expected<void, DecodeError> AudioFileDecoder::Impl::drainCodecAndResampler(
         if (!resampled) return resampled;
     }
 
-    // Then flush the resampler. Without this a rate conversion loses its tail: the
-    // filter's internal delay never becomes output. Measured over a whole file,
-    // the drained total is exactly av_rescale(inFrames, outRate, inRate) -- with
-    // the flush removed it falls short by the resampler's latency, which is how a
-    // three-minute render comes out with a clipped last syllable.
+    // Then flush the resampler, or a rate conversion loses its tail: the filter's
+    // delay never becomes output. Drained total is exactly
+    // av_rescale(inFrames, outRate, inRate); without it the render ends with a
+    // clipped last syllable.
     while (true) {
         const int capacity = swr_get_out_samples(resampler.get(), 0);
         if (capacity <= 0) break;
@@ -417,12 +393,10 @@ void AudioFileDecoder::Impl::finish() {
         return;
     }
 
-    // The duration check, and it is deliberately narrow. libavformat REWRITES
-    // AVFormatContext::duration from the bytes it could actually read, so for a WAV
-    // cut mid-data it reports exactly the frames it decoded -- measured: 61125 us
-    // for a file whose header declares 0.5 s, matching the 489 frames read. The
-    // comparison therefore catches containers whose header is authoritative and
-    // says nothing about the ones that lie. See the header note.
+    // Deliberately narrow: libavformat rewrites duration from the bytes it could
+    // read (a WAV cut mid-data reported 61125 us for a 0.5 s header, matching the
+    // 489 frames read), so this catches containers with an authoritative header and
+    // says nothing about the ones that lie.
     if (declaredDurationSeconds > 0.0 &&
         declaredDurationSeconds - secondsFor(framesDecoded, spec.sampleRate) >
                 AudioFileDecoder::kDurationSlackSeconds) {
@@ -461,11 +435,9 @@ std::expected<void, DecodeError> AudioFileDecoder::open(const fs::path& path) {
 
     impl_->sourcePath = path.string();
 
-    // Handed to libav as UTF-8 bytes, which is what libavformat's file protocol
-    // expects on Windows; fs::path::string() would narrow a wide path to the ANSI
-    // code page there and a non-ASCII path would then fail to open. The explicit
-    // byte copy is because path.u8string() is std::u8string and does not convert
-    // implicitly.
+    // UTF-8 bytes, which libavformat's file protocol expects on Windows:
+    // path::string() would narrow to the ANSI code page and a non-ASCII path would
+    // fail to open. The explicit copy is because u8string() is std::u8string.
     const std::u8string utf8 = path.u8string();
     const std::string pathUtf8(reinterpret_cast<const char*>(utf8.data()), utf8.size());
     AVFormatContext* rawFormat = nullptr;
@@ -535,12 +507,10 @@ std::expected<void, DecodeError> AudioFileDecoder::open(const fs::path& path) {
             impl_->format->duration > 0
                     ? static_cast<f64>(impl_->format->duration) / static_cast<f64>(AV_TIME_BASE)
                     : -1.0;
-    // The audio stream's own duration, preferred, and it has to be: for a
-    // multi-track container AVFormatContext::duration is the *longest* track, so
-    // comparing decoded audio against it would report Truncated for every file
-    // whose picture outlasts its sound -- which is most recorded videos.
-    // AVStream::duration is in the stream's own time base, spelled as a division
-    // rather than av_q2d because that helper has moved headers between releases.
+    // The audio stream's own duration, and it must be: AVFormatContext::duration is
+    // the *longest* track, so it would call most recorded videos truncated.
+    // AVStream::duration is in the stream base, divided rather than av_q2d because
+    // that helper has moved headers between releases.
     const AVRational timeBase = stream->time_base;
     impl_->declaredDurationSeconds = (stream->duration > 0 && timeBase.den > 0)
                                              ? static_cast<f64>(stream->duration) *
@@ -553,11 +523,9 @@ std::expected<void, DecodeError> AudioFileDecoder::open(const fs::path& path) {
 
 void AudioFileDecoder::close() noexcept {
     if (!impl_) return;
-    // Order: the codec and the resampler before the container, so nothing can be
-    // mid-decode when the stream table it points into goes away. Every deleter is
-    // null-safe and takes its pointer by value (FFmpegUtils.hpp:65-70 explains why
-    // the demuxer close differs from the muxer close), so this is leak-free on
-    // every failure path through open() as well as on the success path.
+    // Codec and resampler before the container, so nothing is mid-decode when the
+    // stream table goes away. Every deleter is null-safe and by value, so every
+    // failure path through open() leaks nothing either.
     impl_->frame.reset();
     impl_->packet.reset();
     impl_->codec.reset();
@@ -613,11 +581,9 @@ std::expected<ChunkStatus, DecodeError> AudioFileDecoder::nextChunk(PcmChunk& ou
 
     const usize available = impl_->pendingFrames();
     if (available == 0) {
-        // An audio stream that never produced a frame is not a success. Returning
-        // EndOfStream here would be the silent zero this repo keeps being bitten
-        // by: the caller checks neither the chunk nor the count, renders a
-        // zero-length video, and reports it as a finished render. Measured on a WAV
-        // carrying a valid header and no payload.
+        // A stream that never produced a frame is not a success: EndOfStream here
+        // would be the silent zero (a valid-header, empty-payload WAV measures it)
+        // that lets a caller render a zero-length video and call it finished.
         if (impl_->framesDecoded == 0) {
             out.clear();
             return asUnexpected(impl_->fail(DecodeErrorKind::EmptyAudioStream,
@@ -709,12 +675,10 @@ std::expected<QueuePush, DecodeError> AudioFileDecoder::pushChunkTo(AudioQueue& 
     const bool accepted =
             queue.pushAll(chunk.samples.data(), frames, chunk.channels, chunk.sampleRate);
 
-    // Read the queue's own counters rather than inferring from the bool. pushAll
-    // pushes the same chunk to viz and rec independently and stops at the first
-    // refused 8-sample AudioFrame on each (AudioQueue.hpp:199-227), so the two
-    // counters can disagree, and a bool cannot tell a viz-only stall from a
-    // rec-only one. Exact because those counters are what pushAll itself
-    // increments.
+    // The queue's own counters, not the bool: pushAll feeds viz and rec
+    // independently and stops at the first refused 8-sample frame on each, so the
+    // counters can disagree and a bool cannot tell a viz-only stall from a rec-only
+    // one. Exact, because pushAll increments them.
     const u64 vizDropped = queue.vizDropCount() - vizDropsBefore;
     const u64 recDropped = queue.recDropCount() - recDropsBefore;
     return QueuePush{

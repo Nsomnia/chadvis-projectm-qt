@@ -66,13 +66,11 @@ bool waitForExpose(QWindow& window) {
     return window.isExposed();
 }
 
-/// Wait for the drawable, *then* make the context current, in that order.
+/// Wait for the drawable, *then* make the context current.
 ///
-/// The order is load-bearing: expose is delivered by the window system through
-/// the event loop, and draining events around a GL surface can leave some other
-/// context current, so `makeCurrent` then `processEvents` is a race that shows up
-/// as `initializeOpenGLFunctions()` returning false on the *second* context in a
-/// process rather than on the first. Doing it this way removed that failure.
+/// Load-bearing order: expose arrives via the event loop, and draining events around
+/// a GL surface can leave another context current — makeCurrent-then-processEvents is
+/// a race that made initializeOpenGLFunctions() fail on the *second* context.
 bool exposeThenMakeCurrent(QOpenGLContext& context, QWindow& window) {
     if (!waitForExpose(window)) return false;
     return context.makeCurrent(&window);
@@ -119,11 +117,9 @@ struct SentinelVerdict {
 
 /// glClear framebuffer 0 to a known colour and read it back.
 ///
-/// This is the check that separates "the readback returned non-zero bytes" from
-/// "the drawable actually holds the picture": a driver that leaves the destination
-/// buffer untouched on a failed read reports non-zero content that has nothing to
-/// do with what was rendered. Measured behaviour differs between platforms here,
-/// so it is measured rather than assumed -- see the report's `sentinel` fields.
+/// Separates "non-zero bytes came back" from "the drawable holds the picture": a
+/// driver that leaves the buffer untouched on a failed read still reports non-zero.
+/// Behaviour differs per platform, hence the sentinel fields in the report.
 SentinelVerdict probeSentinel(QOpenGLFunctions_3_3_Core& gl, const OffscreenProbeConfig& cfg,
                               std::vector<u8>& scratch) {
     SentinelVerdict verdict;
@@ -191,14 +187,11 @@ ContextRun renderOnCurrentContext(QOpenGLFunctions_3_3_Core& gl, const Offscreen
 
     while (gl.glGetError() != GL_NO_ERROR) {
     }
-    // Completeness of the *default* framebuffer, and its viewport, rather than
-    // GL_RED_BITS/GL_DEPTH_BITS. Measured reason for the swap: on the macOS driver in a
-    // core-profile context all three of GL_RED_BITS, GL_ALPHA_BITS and GL_DEPTH_BITS
-    // return GL_INVALID_ENUM (0x500), on a window-backed context that demonstrably holds
-    // pixels -- so the colour-depth queries cannot tell a working drawable from a broken
-    // one and reported both as "0 bits". glCheckFramebufferStatus separates them cleanly:
-    // GL_FRAMEBUFFER_COMPLETE for the window, GL_FRAMEBUFFER_UNDEFINED with a
-    // 0x0 viewport for QOffscreenSurface.
+    // Completeness and viewport of the *default* framebuffer, not
+    // GL_RED_BITS/GL_DEPTH_BITS: on the macOS driver in a core-profile context those
+    // return GL_INVALID_ENUM (0x500) even on a window that demonstrably holds pixels,
+    // reporting both cases as "0 bits". glCheckFramebufferStatus separates them —
+    // COMPLETE for the window, UNDEFINED plus a 0x0 viewport for QOffscreenSurface.
     gl.glBindFramebuffer(GL_FRAMEBUFFER, 0);
     run.frame.framebufferStatus = static_cast<u32>(gl.glCheckFramebufferStatus(GL_FRAMEBUFFER));
     GLint viewport[4]{0, 0, 0, 0};
@@ -244,11 +237,9 @@ ContextRun renderOnCurrentContext(QOpenGLFunctions_3_3_Core& gl, const Offscreen
     }
     run.projectmRendered = timedFrames > 0 || warmupFrames > 0;
 
-    // Drain every error projectM left behind *before* the readback, so the error
-    // reported for `glReadPixels` belongs to `glReadPixels`. Without this the
-    // reported error belongs to whichever projectM call tripped first and the
-    // readback's own success or failure is invisible. Binding framebuffer 0 first
-    // is the same reason.
+    // Drain projectM's errors before the readback, so the reported error is
+    // glReadPixels' own rather than whichever projectM call tripped first. Binding
+    // framebuffer 0 first, for the same reason.
     gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     while (gl.glGetError() != GL_NO_ERROR) {
     }
@@ -331,19 +322,14 @@ ContextRun probeOffThread(const OffscreenProbeConfig& cfg) {
     return run;
 }
 
-/// The same `QOffscreenSurface` + `QOpenGLContext` shape as `probeOffThread`, built on
-/// the GUI thread instead of a worker.
+/// The same QOffscreenSurface + QOpenGLContext shape as `probeOffThread`, on the GUI
+/// thread instead of a worker.
 ///
-/// This exists because it is the control that makes the verdict honest. Measured: on
-/// macOS/cocoa it produces the *identical* incomplete framebuffer -- `0x0` viewport,
-/// `glClear` and `glReadPixels` both `GL_INVALID_FRAMEBUFFER_OPERATION`, zero bytes back.
-/// So the thing that fails is the *surface shape*, on any thread, and the failure has
-/// nothing to do with thread affinity. Without this pass the report would blame the
-/// thread, and the first thing a future engineer would try is "same thing on the main
-/// thread" -- which measures the same nothing.
-///
-/// Rendered with zero warmup frames, because nothing about the drawable's shape depends on
-/// how long projectM has been running and every extra frame is a real cost here.
+/// The control that makes the verdict honest: measured on macOS/cocoa it produces the
+/// *identical* incomplete framebuffer (0x0 viewport, both calls
+/// GL_INVALID_FRAMEBUFFER_OPERATION, zero bytes), so what fails is the surface shape on
+/// any thread, not thread affinity. No warmup frames: the shape does not depend on how
+/// long projectM has run.
 ContextRun probeOffscreenSurfaceOnMainThread(const OffscreenProbeConfig& cfg) {
     ContextRun run;
     QOffscreenSurface surface;
@@ -411,20 +397,13 @@ double percentileOf(std::span<const double> values, double percentile) {
     return sorted[rank - 1];
 }
 
-/// The `NeedsMainThread` explanation, assembled from the measurements so the attribution
-/// is derived rather than asserted.
+/// The NeedsMainThread explanation, assembled from the measurements so the attribution is
+/// derived rather than asserted.
 ///
-/// Two things this string must not do, both of which the earlier revision did:
-///
-///  - quote a datum that cannot discriminate. It quoted `GL_RED_BITS=0`, which is *also* 0
-///    on a window-backed context that demonstrably holds pixels, because `GL_RED_BITS` is not
-///    a valid query on a core-profile context on this driver and returns GL_INVALID_ENUM. A
-///    reader who checks it finds the control agrees with the failure and concludes the probe
-///    is broken.
-///  - blame the thread when the measurement blames the surface. Whether the offscreen-surface
-///    control disagrees with the window control is the whole question, so the two possible
-///    stories are spelled differently and the "shape" story is only claimed when
-///    `drawableShapeIsTheVariable` actually holds.
+/// It must not quote a non-discriminating datum: GL_RED_BITS=0 is also 0 on a window that
+/// holds pixels (the query is invalid on a core profile here), so a reader would conclude
+/// the probe is broken. And it must not blame the thread when the measurement blames the
+/// surface — the "shape" story is claimed only when `drawableShapeIsTheVariable` holds.
 std::string buildNeedsMainThreadReason(const OffscreenProbeReport& report) {
     const auto yesNo = [](bool value) { return value ? "yes" : "no"; };
 
@@ -656,11 +635,9 @@ runOffscreenRenderProbe(const OffscreenProbeConfig& config) {
         report.offscreenSurfaceOnMainThreadFrame.sentinelClearError = run.sentinelClearError;
         report.offscreenSurfaceOnMainThreadFrame.sentinelReadError = run.sentinelReadError;
         report.offscreenSurfaceOnMainThreadFailure = run.failure;
-        // "The drawable shape is the variable" means the two controls disagree: a
-        // window-backed drawable is complete and holds a picture, and the offscreen surface
-        // is not -- with the thread held constant in the second pair and the surface held
-        // constant across the first. Both halves are required; either alone would be
-        // consistent with several different causes.
+        // Shape is the variable means the two controls disagree: window-backed complete
+        // and holding a picture, offscreen not, with the thread constant in one pair and
+        // the surface constant in the other. Either half alone fits several causes.
         report.drawableShapeIsTheVariable =
                 report.mainThreadDrawableAvailable && report.offscreenSurfaceOnMainThreadValid &&
                 report.mainThreadFrame.framebufferStatus == GL_FRAMEBUFFER_COMPLETE &&
@@ -709,14 +686,11 @@ runOffscreenRenderProbe(const OffscreenProbeConfig& config) {
             QOpenGLContext firstContext;
             QOpenGLContext secondContext;
             std::vector<double> alternating;
-            // Each context gets its own projectM instance, which is what two real
-            // workers would hold. The first is booted *completely* -- create, expose,
-            // makeCurrent, one frame -- before the second context is created at all.
-            // Creating both first and booting afterwards measured a silent downgrade:
-            // the second-and-later contexts reported `format() == 2.1`, which projectM
-            // cannot run at all because its shaders are #version 330. Booting in
-            // sequence negotiated 4.1 core for both, so the order is the fix and not
-            // luck.
+            // One projectM instance per context, as two real workers would hold. The
+            // first boots completely (create, expose, makeCurrent, one frame) before the
+            // second context exists: creating both first then booting measured a silent
+            // downgrade to format() == 2.1, which projectM cannot run (#version 330).
+            // Sequential boot negotiated 4.1 core for both — the order is the fix.
             QOpenGLFunctions_3_3_Core firstGl;
             QOpenGLFunctions_3_3_Core secondGl;
             auto boot = [&](QWindow& window, QOpenGLContext& context, QOpenGLFunctions_3_3_Core& gl,
@@ -766,15 +740,11 @@ runOffscreenRenderProbe(const OffscreenProbeConfig& config) {
                      "; context 2: " + (secondError.empty() ? std::string("ok") : secondError));
             } else {
                 alternating.reserve(config.measureFrames);
-                // A makeCurrent that fails mid-pass is recorded, never skipped in
-                // silence. `continue` here used to leave `dualContextMeasured`
-                // true with a SHORT sample, so a pass that rendered 3 of 6 frames
-                // reported the same verdict, and the same mean/min/max/p95, as a
-                // clean 6-frame measurement -- a partial list presented as a total,
-                // which is the one thing a benchmark may not do. Observed on this
-                // machine: n=3 of 6, intermittent and load-dependent, with the
-                // windows still exposed and both contexts at 4.1 core, so it is
-                // cocoa declining the swap and not a misconfigured context.
+                // A mid-pass makeCurrent failure is recorded, never silently skipped:
+                // `continue` used to leave dualContextMeasured true on a short sample, so
+                // 3 of 6 frames reported the same numbers as a clean run — a partial list
+                // as a total. Seen here as n=3 of 6, load-dependent, windows exposed and
+                // both contexts at 4.1 core, i.e. cocoa declining the swap.
                 u32 makeCurrentFailures = 0;
                 for (u32 i = 0; i < config.measureFrames; ++i) {
                     const bool useFirst = (i % 2) == 0;
@@ -821,11 +791,10 @@ runOffscreenRenderProbe(const OffscreenProbeConfig& config) {
         }
     }
 
-    // ---------------------------------------------------------------------- teardown
-    // One context and one projectM instance created and destroyed per cycle, with
-    // a full-resolution readback each time, because that is exactly what one render
-    // job costs. A leaked context per job is invisible in a single run and obvious
-    // at four hundred.
+    // ── teardown ──
+    // One context and one projectM instance created and destroyed per cycle, with a
+    // full-resolution readback, because that is what one render job costs. A leaked
+    // context per job is invisible once and obvious at four hundred.
     if (config.measureTeardown && config.teardownCycles > 0) {
         QWindow window;
         window.setSurfaceType(QWindow::OpenGLSurface);

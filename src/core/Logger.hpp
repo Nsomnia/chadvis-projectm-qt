@@ -1,27 +1,14 @@
 /**
  * @file Logger.hpp
- * @brief Logging wrapper around spdlog.
- *
- * This file defines the Logger class which initializes and manages the
- * spdlog instance. It provides macros for convenient logging with source
- * location information.
+ * @brief spdlog wrapper plus the LOG_* macros.
  *
  * @section Threading
- * - get() is safe to call from any thread, before init() has ever run (and
- *   even if init() never runs): the process-wide logger cell is a Meyers
- *   singleton (function-local static), and C++11+ guaranteed initialization
- *   serializes the first construction. Early LOG_* calls land on a silent
- *   null-sink fallback instead of racing a namespace-scope static.
- * - get() never lazily runs init(); that lazy path was the race.
- * - init()/shutdown() are startup/teardown calls made from the main thread
- *   (Application::init / ~Application).
- *
- * @section Dependencies
- * - spdlog
- *
- * @section Patterns
- * - Wrapper: Simplifies spdlog usage.
- * - Singleton (Meyers): thread-safe first use of the logger cell.
+ * - get() is safe from any thread, before init() or without it ever running: the
+ *   logger cell is a Meyers singleton, and C++11 initialization serializes the
+ *   first construction. Early LOG_* calls land on a silent null-sink fallback
+ *   rather than racing a namespace-scope static.
+ * - get() never lazily calls init(); that lazy path was the race.
+ * - init()/shutdown() run on the main thread (Application::init / ~Application).
  */
 
 #pragma once
@@ -61,8 +48,7 @@ private:
     static Holder& holder();
 };
 
-// Macros for convenient logging with source location
-// Use these instead of calling Logger::get() directly
+// Use these rather than Logger::get() directly: they add source location.
 
 #define LOG_TRACE(...) SPDLOG_LOGGER_TRACE(vc::Logger::get(), __VA_ARGS__)
 #define LOG_DEBUG(...) SPDLOG_LOGGER_DEBUG(vc::Logger::get(), __VA_ARGS__)

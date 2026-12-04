@@ -40,30 +40,22 @@ Flickable {
     readonly property bool visibleFeedbackIsError:
         googleLoginState === "error" || feedbackIsError
 
-    // What the field shows, resolved once so the button, the caption and the
-    // browse dialog cannot disagree about it.
+    // Resolved once so the button, the caption and the dialog cannot disagree.
     readonly property string downloadFolder: String(SettingsBridge.sunoDownloadPath)
 
-    // ── Capability diagnostics ────────────────────────────────────────────────
-    // SunoBridge.gateStatuses is one QVariantMap per gated surface. The binding
-    // below is the whole data dependency: it re-runs only when the bridge emits
-    // gateStatusesChanged, which SunoAccountManager does on every gatesChanged
-    // (a fetched session envelope, and a sign-out clearing it). Nothing here is
-    // per-frame, so the ~27-row table is walked once per change and never again.
+    // ── Capability diagnostics ──
     //
-    // `showGateNotes` is a parameter of the build rather than something the row
-    // delegate reaches for. That is deliberate: the notes are a paragraph each,
-    // roughly 2,700 words across the catalog, and threading the flag through the
-    // model is what keeps the delegate from needing a reference back out to this
-    // object. Rebuilding 27 small objects on an explicit button press is not a
-    // cost worth optimising away.
+    // Re-runs only on gateStatusesChanged, so the ~27-row table is walked once
+    // per change, never per frame. showGateNotes is a build parameter rather
+    // than something the delegate reaches back for: passing the flag keeps the
+    // delegate free of a reference to this object, and rebuilding 27 small
+    // objects on a button press is not worth optimising.
     readonly property var gateModel: root.buildGateModel(SunoBridge.gateStatuses,
                                                          root.showGateNotes)
 
-    // Areas in the order a reader wants them: the library and generation
-    // surfaces this client is built around first, `labs` last because a lab is
-    // by definition not product. Anything not in this list still appears — see
-    // buildGateModel.
+    // Reader order: the library and generation surfaces this client is built
+    // around first, labs last because a lab is not product. An unknown area
+    // still appears — see buildGateModel.
     readonly property var gateAreaOrder: ["library", "generation", "account", "media",
                                           "discover", "community", "projects", "player",
                                           "app", "labs"]
@@ -93,8 +85,7 @@ Flickable {
     }
 
     function cancelGoogleSignIn() {
-        // T0199: a real cancel for the "Finish in your browser" wait. Stale
-        // feedback goes first so the card returns to page 0 clean.
+        // Clear stale feedback first so the card returns to page 0 clean.
         feedbackMessage = ""
         feedbackIsError = false
         if (bridgeSupports("cancelGoogleSignIn"))
@@ -102,10 +93,9 @@ Flickable {
     }
 
     function beginGoogleSignIn() {
-        // T0181. "Sign in with Google" now means "open your browser on Suno's
-        // sign-in page", because that is the only place the Google exchange can
-        // happen -- Clerk owns the redirect_uri and no code ever reaches this
-        // program. The credential is pasted back in the session-cookie field.
+        // T0181: this only opens the browser on Suno's sign-in page, because
+        // Clerk owns the redirect_uri and no code ever reaches this program. The
+        // credential is pasted back into the session-cookie field.
         feedbackMessage = ""
         feedbackIsError = false
         if (googleLoginAvailable && bridgeSupports("beginGoogleSignIn"))
@@ -113,9 +103,8 @@ Flickable {
     }
 
     function beginSunoMcpSignIn() {
-        // T0356(a): the official Suno OAuth loopback sign-in. Unlike the Google
-        // path above this one returns a token on its own, so no paste/import
-        // follows it; the card reports the outcome from SunoBridge state.
+        // T0356(a): the official loopback OAuth sign-in. Unlike the Google path
+        // it returns a token on its own, so nothing is pasted afterwards.
         feedbackMessage = ""
         feedbackIsError = false
         if (!bridgeSupports("beginSunoMcpSignIn")) {
@@ -126,11 +115,10 @@ Flickable {
     }
 
     function importSessionFromBrowser() {
-        // T0199. The half T0181 could not provide. The browser half ends with
-        // the user signed in at suno.com and no channel back to this process;
-        // this reads the resulting session out of the browser's cookie store.
-        // The keychain prompt happens inside this call, which is why it is a
-        // button and never automatic.
+        // T0199: the browser half ends with the user signed in at suno.com and
+        // no channel back, so this reads the session out of the browser's cookie
+        // store. The keychain prompt happens inside the call, which is why it is
+        // a button and never automatic.
         feedbackMessage = ""
         feedbackIsError = false
         if (!bridgeSupports("importSessionFromBrowser")) {
@@ -152,19 +140,19 @@ Flickable {
         bridgeApi["signOutSuno"]()
     }
 
-    // QML's url value type has no toLocalFile(), so the reverse is built by
-    // hand: normalize separators, then percent-encode. Naive "file://" + path
-    // concatenation corrupts spaces and '#'/'?', and a Windows drive path needs
-    // the extra slash. Same shape as PlaylistPanel's localFileUrl().
+    // QML's url type has no toLocalFile(), so the reverse is built by hand:
+    // normalize separators, then percent-encode. Naive file:// + path corrupts
+    // spaces and #/?, and a Windows drive path needs the extra slash. Same shape
+    // as PlaylistPanel's localFileUrl().
     function localFileUrl(path) {
         const p = String(path).replace(/\\/g, "/")
         return p.startsWith("/") ? "file://" + encodeURI(p)
                                  : "file:///" + encodeURI(p)
     }
 
-    // FolderDialog hands back a url; strip the scheme and percent-decode, and
-    // drop the extra slash before a Windows drive letter. Mirrors
-    // RecordingPanel's toLocalFilePath().
+    // FolderDialog hands back a url: strip the scheme, percent-decode, and drop
+    // the extra slash before a Windows drive letter. Mirrors RecordingPanel's
+    // toLocalFilePath().
     function toLocalPath(url) {
         const s = url.toString()
         if (!s.startsWith("file://"))
@@ -175,17 +163,14 @@ Flickable {
         return path
     }
 
-    // ── Capability diagnostics: data shaping ──────────────────────────────────
-    // One pass over the rows produces the counts, the ordered areas and the flat
-    // list the Repeater consumes, so the table is walked exactly once per change.
+    // ── Capability diagnostics: data shaping ──
     //
-    // The output is deliberately FLAT — area headers and rows interleaved in one
-    // array — rather than a header model whose rows a second Repeater walks. Two
-    // reasons: a nested delegate has to reach back out to its parent's model for
-    // the row count and the notes flag, which is the kind of outer-scope
-    // reference that becomes a warning the moment someone adds
-    // `pragma ComponentBehavior: Bound` to this file; and one delegate means the
-    // row stays a component instead of becoming a 200-line inline block.
+    // One pass produces the counts, the ordered areas and the flat list the
+    // Repeater consumes. The output is deliberately FLAT — headers and rows
+    // interleaved — because a nested delegate would have to reach back out for
+    // the row count and the notes flag, which breaks once someone adds pragma
+    // ComponentBehavior: Bound, and one delegate keeps the row a component
+    // instead of a 200-line inline block.
     function buildGateModel(rows, notesVisible) {
         const counts = {
             total: rows.length,
@@ -216,9 +201,8 @@ Flickable {
                 delete buckets[area]
             }
         }
-        // An area this page has never heard of is appended, not dropped. Silently
-        // hiding a surface would be the one failure this panel cannot afford: it
-        // exists to explain an absence, so it must not create one.
+        // An unknown area is appended, not dropped: this panel exists to explain
+        // an absence, so it must never create one.
         const unknown = Object.keys(buckets).sort()
         for (let i = 0; i < unknown.length; ++i) {
             ordered.push({ label: root.humanAreaName(unknown[i]), rows: buckets[unknown[i]] })
@@ -236,10 +220,9 @@ Flickable {
             }
         }
 
-        // The counts lead, and the order is the argument: what the account can
-        // already use, then what the server has not enabled for it, then this
-        // build's own switch, and last the two states a reader can do nothing
-        // about — blocked on a capture nobody has taken, and excluded on purpose.
+        // The counts lead, in order of what a reader can act on: usable now,
+        // then the server's switch, then this build's, then the two states
+        // nobody can change.
         const parts = []
         if (counts.available > 0)
             parts.push(counts.available + " available now")
@@ -255,14 +238,12 @@ Flickable {
         return { flat: flat, counts: counts, summary: parts.join("  ·  ") }
     }
 
-    // A status as a reader would say it, not as the enum spells it. The label is
-    // the accessible half of the non-colour channel: the marker shape is the
-    // other half, and either alone is enough to tell the states apart.
+    // A status as a reader would say it. The label is the accessible half of the
+    // non-colour channel; the marker shape is the other, and either alone
+    // distinguishes the states.
     //
-    // Called from buildGateModel rather than from inside GateStatusRow, because an
-    // inline component has no business reaching back into this object for it, and
-    // because resolving the label once per model build is cheaper than resolving
-    // it once per row.
+    // Resolved here rather than inside GateStatusRow: an inline component has no
+    // business reaching back out, and once per model build beats once per row.
     function gateStatusLabel(status) {
         switch (String(status)) {
         case "available":
@@ -284,15 +265,14 @@ Flickable {
         return spaced.charAt(0).toUpperCase() + spaced.slice(1)
     }
 
-    // ── Capability diagnostics: components ────────────────────────────────────
+    // ── Capability diagnostics: components ──
     //
-    // A row's status is carried three ways, never by hue alone: a silhouette, a
-    // word, and colour as reinforcement. The five shapes below are separable at
-    // 12 px in a greyscale screenshot — filled dot, ring, square, diamond, bar —
-    // and the grouping matters as much as the individual shapes. `excluded` and
-    // `evidence-blocked` are drawn apart from `server-gated` and
-    // `locally-disabled` because they mean the opposite thing: those two are
-    // somebody else's switch, these two are this project's decision.
+    // A row's status is carried three ways, never by hue alone: silhouette,
+    // word, colour as reinforcement. The five shapes stay separable at 12 px in
+    // greyscale — filled dot, ring, square, diamond, bar. The grouping matters
+    // too: excluded and evidence-blocked are drawn apart from server-gated and
+    // locally-disabled because those two are somebody else's switch while these
+    // two are this project's decision.
     component GateStatusMarker: Item {
         id: marker
 
@@ -301,8 +281,8 @@ Flickable {
         implicitWidth: Theme.iconSmall
         implicitHeight: Theme.iconSmall
 
-        // available — a filled dot. Quiet on purpose: this is the resting state,
-        // not the achievement, so it gets the calmest colour in the set.
+        // available: a filled dot. Quiet on purpose — the resting state, not an
+        // achievement.
         Rectangle {
             anchors.centerIn: parent
             width: Theme.spacingSmall + Theme.spacingTiny
@@ -312,7 +292,7 @@ Flickable {
             visible: marker.status === "available"
         }
 
-        // server-gated — a ring: something is there, it is simply not filled in.
+        // server-gated: a ring — something is there, simply not filled in.
         Rectangle {
             anchors.centerIn: parent
             width: Theme.spacingSmall + Theme.spacingTiny
@@ -324,7 +304,7 @@ Flickable {
             visible: marker.status === "server-gated"
         }
 
-        // locally-disabled — a square: ours, and off.
+        // locally-disabled: a square — ours, and off.
         Rectangle {
             anchors.centerIn: parent
             width: Theme.spacingSmall + Theme.spacingTiny
@@ -336,8 +316,8 @@ Flickable {
             visible: marker.status === "locally-disabled"
         }
 
-        // evidence-blocked — a diamond: a policy hold, and the only state here
-        // worth pulling the eye to, because it is a refusal the project chose.
+        // evidence-blocked: a diamond — a policy hold, the one state here worth
+        // pulling the eye to.
         Rectangle {
             anchors.centerIn: parent
             width: Theme.spacingSmall + Theme.spacingTiny
@@ -350,9 +330,9 @@ Flickable {
             visible: marker.status === "evidence-blocked"
         }
 
-        // excluded — a bar: struck out, and greyed because it is settled. A
-        // capture landing tomorrow does not reopen it, so it must not look like
-        // something pending.
+        // excluded: a bar — struck out and greyed because it is settled. A
+        // capture landing tomorrow does not reopen it, so it must not look
+        // pending.
         Rectangle {
             anchors.centerIn: parent
             width: Theme.spacingSmall + Theme.spacingTiny
@@ -364,32 +344,24 @@ Flickable {
     }
 
     // One surface, one verdict, one reason in full. The reason is never elided:
-    // it is written to name the actual cause, and a truncated sentence throws
-    // away the only part worth reading.
+    // it names the actual cause, and truncation would throw that away.
     component GateStatusRow: Item {
         id: entry
 
-        // `entryData`, not `modelData`: this is instantiated as a plain child of
-        // the delegate rather than as the delegate itself, and naming its own
-        // property `modelData` would shadow the Repeater role of that name in the
-        // caller's scope for no benefit.
+        // `entryData`, not `modelData`: this is a plain child of the delegate,
+        // and naming it modelData would shadow the Repeater role in the caller's
+        // scope.
         //
-        // NOT `required`, and the reason is a bug this panel shipped with. The
-        // Repeater is driven by one flat list that holds BOTH area headers and
-        // surface rows, so a header entry supplies `undefined` here. QML
-        // evaluates bindings regardless of `visible`, so `visible: false` did
-        // NOT stop these properties being computed — every header threw a
-        // "TypeError: Value is undefined and could not be converted to an
-        // object" plus three "Unable to assign [undefined] to QString/bool"
-        // warnings on startup. Found by actually running the app, which is the
-        // first time anything in this panel had ever been executed.
+        // NOT required, and that is a shipped bug: the flat list holds headers
+        // and rows, so a header supplies undefined here, and QML evaluates
+        // bindings regardless of visible — every header threw a TypeError plus
+        // three assignment warnings on startup.
         property var entryData: ({})
 
-        /// The one place that normalises it. Every derived property reads `row`,
-        /// so a missing or non-object `entryData` degrades to an empty object
-        /// instead of throwing.
+        /// The single normalising point: every derived property reads `row`, so
+        /// a missing or non-object entryData degrades instead of throwing.
         readonly property var row: entryData || ({})
-        // Precomputed by buildGateModel — see the note on gateStatusLabel.
+        // Precomputed by buildGateModel — see gateStatusLabel.
         property string statusText: ""
         property bool notesVisible: false
         property bool showDivider: false
@@ -402,8 +374,8 @@ Flickable {
         readonly property string reasonText: {
             const reason = row.reason
             // Empty is not expected — the resolver writes a sentence for all six
-            // verdicts — but a bare "Disabled" would be a worse answer than an
-            // honest admission that nothing was reported.
+            // verdicts — but a bare Disabled would be worse than admitting
+            // nothing was reported.
             return reason !== undefined && String(reason).length > 0
                    ? String(reason)
                    : "No reason was reported for this surface."
@@ -432,13 +404,10 @@ readonly property string noteText: row.note !== undefined
             return Theme.textSecondary
         }
 
-        // The row's own accessible role is deliberately absent. Setting one would put
-        // a composed "title: verdict. reason" string on the container while its
-        // four child Texts stay in the tree too, and the result is either a double
-        // announcement or — if a reader decides to drop children of a labelled
-        // container — silence. Left alone, the children are announced in reading
-        // order, which is already exactly that sentence: title, verdict, reason,
-        // evidence.
+        // No accessible role on the container on purpose: a composed
+        // title/verdict/reason string would double-announce against the child
+        // Texts, or fall silent if a reader drops children of a labelled
+        // container. Left alone they read in order.
         implicitHeight: body.implicitHeight
                          + (showDivider ? Theme.spacingSmall : 0)
 
@@ -452,18 +421,16 @@ readonly property string noteText: row.note !== undefined
                 spacing: Theme.spacingSmall
 
                 GateStatusMarker {
-                    // Through `row`, not `entry.entryData` — see the note on
-                    // `entryData`. A header entry supplies undefined here, and
-                    // `status` is a plain `string` property, so an undefined
-                    // assignment was one of the startup warnings.
+                    // Through `row`, not `entry.entryData`: a header supplies
+                    // undefined, and `status` is a typed string.
                     status: entry.row.status !== undefined
                             ? String(entry.row.status) : ""
                 }
 
                 Text {
                     Layout.fillWidth: true
-                    // fontBody, not fontBodyStrong: every row in the table is a
-                    // normal state, so no title gets promoted above another.
+                    // fontBody, not fontBodyStrong: every row is a normal state,
+                    // so no title is promoted above another.
                     text: entry.surfaceTitle
                     color: Theme.textPrimary
                     font: Theme.fontBody
@@ -477,8 +444,8 @@ readonly property string noteText: row.note !== undefined
                 }
             }
 
-            // Indented to the title, not to the marker, so the sentence reads as
-            // belonging to the surface above it rather than to the shape.
+            // Indented to the title, not the marker, so the sentence belongs to
+            // the surface above it.
             Text {
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.iconSmall + Theme.spacingSmall
@@ -509,9 +476,8 @@ readonly property string noteText: row.note !== undefined
             }
         }
 
-        // Anchored to the row's bottom, which the implicitHeight above pads by
-        // spacingSmall — so the rule sits in the gap between two rows rather than
-        // welded to the last line of text.
+        // Bottom-anchored, which implicitHeight pads by spacingSmall, so the rule
+        // sits in the gap between rows rather than on the last line of text.
         Rectangle {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
@@ -567,13 +533,11 @@ readonly property string noteText: row.note !== undefined
             wrapMode: Text.WordWrap
         }
 
-        // ── Download destination ────────────────────
-        // SettingsBridge.sunoDownloadPath is READ+WRITE and already persisted to
-        // [suno] download_path, but it had no QML reference at all, so nobody
-        // could see or change where a save lands. SunoDownloader::getDownloadDir
-        // reads this on every resolve, so a change takes effect on the next save
-        // without a restart — which is why there is no "applies next start"
-        // notice here.
+        // ── Download destination ──
+        // sunoDownloadPath is persisted to [suno] download_path but had no QML
+        // reference, so nothing could show or change where a save lands.
+        // SunoDownloader::getDownloadDir reads it per resolve, so a change applies
+        // to the next save without a restart.
         SectionHeader {
             text: "Downloads"
         }
@@ -593,9 +557,8 @@ readonly property string noteText: row.note !== undefined
             AppTextField {
                 id: downloadPathField
                 Layout.fillWidth: true
-                // Empty is a real value meaning "system music folder", not an
-                // unset field, so the placeholder states it rather than the
-                // field pretending to be blank.
+                // Empty means the system music folder, not an unset field, so
+                // the placeholder states it.
                 placeholderText: "System music folder"
                 color: Theme.textPrimary
                 font: Theme.fontCaption
@@ -603,8 +566,8 @@ readonly property string noteText: row.note !== undefined
                 selectByMouse: true
                 padding: Theme.spacingSmall
                 // onTextEdited, not onTextChanged: the binding above writes
-                // `text` too, and this must not push that same value back into
-                // the bridge (which debounces an autosave on every write).
+                // `text` too, and echoing that back would debounce an autosave on
+                // every write.
                 onTextEdited: SettingsBridge.sunoDownloadPath = text
                 Accessible.name: "Suno download folder"
                 ToolTip.visible: hovered
@@ -624,9 +587,8 @@ readonly property string noteText: row.note !== undefined
             }
 
             AppButton {
-                // Honesty gate: with an empty path there is no directory this app
-                // knows about, so the button is absent rather than opening a
-                // guessed one.
+                // Honesty gate: with no path there is no directory this app knows
+                // about, so the button is absent rather than guessing one.
                 visible: root.downloadFolder.length > 0
                 text: "Show folder"
                 flat: true
@@ -638,9 +600,8 @@ readonly property string noteText: row.note !== undefined
             }
         }
 
-        // The credential paste sits below the download destination rather than
-        // above it: the destination is a normal setting you may want to look at
-        // without opening the credential disclosure at all.
+        // The credential paste sits below the destination: the destination is a
+        // normal setting you may want without opening the disclosure at all.
         AppButton {
             Layout.fillWidth: true
             Layout.topMargin: root.visibleFeedback.length > 0 ? Theme.spacingSmall : 0
@@ -675,21 +636,18 @@ readonly property string noteText: row.note !== undefined
             }
         }
 
-        // ── Capabilities ──────────────────────────────
-        // Why this is on the Account page rather than in its own rail entry: it
-        // reads the same session data this page already shows, it is read-only,
-        // and its entire job is answering "why is that missing" for the account
-        // that is signed in here. It goes below the credential disclosure so the
-        // sign-in path stays above the fold — nothing about the table is needed
-        // to connect, and the table is the tall one.
+        // ── Capabilities ──
+        // Here rather than in its own rail entry because it reads the same
+        // session data this page shows, is read-only, and exists to answer why
+        // something is missing for the signed-in account. Below the credential
+        // disclosure so sign-in stays above the fold: nothing in the table is
+        // needed to connect, and the table is the tall one.
         //
-        // The framing below is load-bearing. Most of these surfaces are off, and
-        // that is the designed answer rather than a fault: this client refuses to
-        // build on an uncaptured route, and refuses money-moving and
-        // consent-writing routes by product decision. Presented as a wall of
-        // warnings it would misdescribe the project's position and read as
-        // broken software, so the counts lead, the verdict word carries the
-        // state, and the reason carries the cause.
+        // The framing is load-bearing: most of these surfaces are off by design,
+        // since this client refuses to build on an uncaptured route and refuses
+        // money-moving and consent-writing routes. A wall of warnings would read
+        // as broken software, so the counts lead, the verdict word carries the
+        // state, the reason carries the cause.
         SectionHeader {
             text: "Capabilities"
         }
@@ -705,10 +663,9 @@ readonly property string noteText: row.note !== undefined
         Text {
             Layout.fillWidth: true
             visible: root.gateModel.counts.total > 0
-            // The separator is conditional rather than assumed: a status this page
-            // has never heard of would contribute to `total` but to none of the
-            // five counts, and "27 surfaces  ·  " with nothing after it is the kind
-            // of small wrongness that makes a reader distrust the rest of the line.
+            // Separator is conditional, not assumed: an unknown status counts
+            // toward total but none of the five buckets, and a dangling middot
+            // makes a reader distrust the rest of the line.
             text: root.gateModel.counts.total + " surfaces"
                   + (root.gateModel.summary.length > 0
                      ? "  ·  " + root.gateModel.summary : "")
@@ -717,9 +674,9 @@ readonly property string noteText: row.note !== undefined
             wrapMode: Text.WordWrap
         }
 
-        // Signed out is not the empty state: the table is still full, it is just
-        // answering with no session flag map. Saying so is what stops a signed-out
-        // reader concluding their account is missing everything.
+        // Signed out is not the empty state: the table is full and answering
+        // without a session flag map. Saying so stops a signed-out reader
+        // concluding their account is missing everything.
         Text {
             Layout.fillWidth: true
             visible: root.gateModel.counts.total > 0 && !SunoBridge.isAuthenticated
@@ -729,9 +686,9 @@ readonly property string noteText: row.note !== undefined
             wrapMode: Text.WordWrap
         }
 
-        // Empty means "there is nothing to report", not "everything is
-        // unavailable" — the bridge hands back no rows at all when no controller
-        // is attached. The distinction is stated rather than implied.
+        // Empty means there is nothing to report, not that everything is
+        // unavailable — the bridge returns no rows when no controller is
+        // attached. The distinction is stated rather than implied.
         Rectangle {
             Layout.fillWidth: true
             visible: root.gateModel.counts.total === 0
@@ -788,8 +745,8 @@ readonly property string noteText: row.note !== undefined
 
                 required property var modelData
 
-                // An area header is the start of a new group, so it gets extra
-                // air above it rather than the page's uniform 16 px.
+                // A header starts a group, so it gets extra air above it rather
+                // than the uniform 16 px.
                 Layout.fillWidth: true
                 Layout.topMargin: modelData.kind === "header" ? Theme.spacingSmall : 0
                 implicitHeight: modelData.kind === "header"
@@ -810,8 +767,7 @@ readonly property string noteText: row.note !== undefined
                         Text {
                             Layout.fillWidth: true
                             // Coalesced for the same reason as the row bindings:
-                            // `label` exists only on a header entry, so on a row
-                            // it is undefined and `text` is a typed string.
+                            // label exists only on a header, and `text` is typed.
                             text: sectionItem.modelData.label !== undefined
                                   ? String(sectionItem.modelData.label) : ""
                             color: Theme.textPrimary
@@ -839,14 +795,12 @@ readonly property string noteText: row.note !== undefined
 
                     width: parent.width
                     visible: sectionItem.modelData.kind === "row"
-                    // Every one of these is coalesced, because `flat` holds BOTH
-                    // headers and rows in one list and every entry instantiates
-                    // both halves. On a header, `data`/`statusText`/`notes`/
-                    // `divider` are all undefined, and assigning undefined into a
-                    // typed `string`/`bool` property is what produced 115 startup
-                    // warnings. QML evaluates these bindings regardless of
-                    // `visible: false`, so the guards have to be in the
-                    // assignment rather than in the consumer.
+                    // Every field is coalesced: `flat` holds headers and rows in
+                    // one list and every entry instantiates both halves, so on a
+                    // header these are all undefined. QML evaluates bindings
+                    // regardless of visible: false, so the guard belongs in the
+                    // assignment (undefined into a typed string/bool was 115
+                    // startup warnings).
                     entryData: sectionItem.modelData.data || ({})
                     statusText: sectionItem.modelData.statusText || ""
                     notesVisible: sectionItem.modelData.notes || false
@@ -860,11 +814,9 @@ readonly property string noteText: row.note !== undefined
         id: folderDialog
         title: "Choose where saved clips are written"
 
-        // currentFolder is set imperatively on open rather than bound: with an
-        // empty sunoDownloadPath there is no folder to start from, and a bound
-        // "" is an invalid URL the dialog would have to reject every time it
-        // opened. So the dialog starts where Qt would have started anyway, and
-        // only inherits an existing destination when there is one.
+        // currentFolder is set imperatively on open rather than bound: with no
+        // sunoDownloadPath there is no folder to start from, and a bound empty
+        // string is an invalid URL the dialog would reject on every open.
         onAccepted: {
             const path = root.toLocalPath(selectedFolder)
             if (path.length > 0)
