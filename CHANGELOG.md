@@ -8,6 +8,13 @@ This is the canonical changelog for ChadVis. It follows [Keep a Changelog](https
 
 ### Added
 
+- **AGENTS.md trimmed 220 → 120 lines.** The lease/STATUS/skill-inventory ritual
+  is gone; what remains is the build/test traps, the fail-closed Suno rules, the
+  dispatch-only CI rule and the credential rules — with detail pointed at its
+  owning document instead of restated. Agents are the only developers here, so
+  the file now reads as invariants, not process.
+
+
 - **Local lyrics transcription: whisper.cpp behind a subprocess, not a vendored library.**
   `src/lyrics/WhisperTranscriber.{hpp,cpp}` drives `whisper-cli` (`-oj -ml 1`) over an audio file
   that is already on disk and returns per-word timings the karaoke renderer and the ASS burn-in

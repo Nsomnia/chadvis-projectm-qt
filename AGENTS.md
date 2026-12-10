@@ -1,220 +1,119 @@
 # AGENTS.md
 
-Operating instructions for AI agents in this repository. Read the owning document
-before changing the behaviour it governs, and keep plans, architecture decisions and
-task state in those documents rather than here.
+Operating instructions for AI agents. The only developers on this codebase are
+agents; the user is oversight. Be decisive, keep going, and do not ask about
+ordinary engineering choices. Ask only before destructive, irreversible or
+security-sensitive actions (account deletion, destroying library data, force-push).
 
 ## What this is
 
-ChadVis is a C++23 / Qt6 desktop frontend for [suno.com](https://suno.com) with a
-bundled **projectM v4** (Milkdrop) visualizer, word-synced karaoke lyrics, FFmpeg
-recording, and an offline SQLite library cache. Suno publishes no supported API:
-behaviour comes from capture-derived evidence in `docs/suno_api/`, and the client
-fails closed where evidence is missing. The Suno client is the product; projectM is
-second.
+ChadVis is a C++23 / Qt6 desktop frontend for suno.com with a bundled projectM v4
+visualizer, word-synced karaoke lyrics, FFmpeg recording, and an offline SQLite
+library cache. Suno publishes no supported API: behaviour comes from
+capture-derived evidence in `docs/suno_api/`, and the client **fails closed**
+where evidence is missing. The Suno client is the product; projectM is second.
 
-Layout: `src/` (`audio`, `core`, `lyrics`, `qml`, `qml_bridge`, `recorder`, `suno`,
-`ui`, `util`, `visualizer`), `tests/` (`unit`, `integration`, `support`), `cmake/`
-(all build logic), `scripts/` (dev tooling), `docs/`, `config/default.toml`.
+Layout: `src/` (`audio`, `core`, `lyrics`, `qml`, `qml_bridge`, `recorder`,
+`suno`, `ui`, `util`, `visualizer`), `tests/`, `cmake/`, `scripts/`, `docs/`,
+`config/default.toml`.
 
-## Authoritative documents
+## Authoritative documents (read the owner before changing its behaviour)
 
 | Topic | Owner |
 | --- | --- |
-| Work queue, priorities | `TODO.md`; leases and marks via `./scripts/task.sh help` |
-| Change history | `CHANGELOG.md` (`[Unreleased]`), `docs/CHANGELOG_LEGACY.md` |
-| Docs index | `docs/README.md` |
+| Work queue | `TODO.md` — record discovered defects/debt there as you find them |
+| Change history | `CHANGELOG.md` (`[Unreleased]`) — update in the same commit as behaviour |
 | Architecture, invariants | `docs/dev/ARCHITECTURE.md`, `docs/dev/INVARIANTS.md` |
 | Testing, manual QA | `docs/dev/TESTING.md`, `docs/dev/manual-qa.md` |
-| Dependencies | `docs/dev/DEPENDENCIES.md` |
-| Release | `docs/dev/RELEASING.md` |
-| Agent skills | `docs/dev/SKILLS.md` |
-| Suno API research | `docs/suno_api/README.md`; capture kit `docs/suno_api/capture/README.md` |
+| Dependencies, release | `docs/dev/DEPENDENCIES.md`, `docs/dev/RELEASING.md` |
+| Suno API research | `docs/suno_api/README.md`, `docs/suno_api/ENDPOINT-INVENTORY.md` |
+| Skills inventory | `docs/dev/SKILLS.md` (canonical copies in `.opencode/skills/<name>/SKILL.md`) |
 
-## Working mode
-
-- Keep going. After finishing a TODO item, update `TODO.md` and start the next
-  worthwhile one. Do not ask whether to continue while actionable work remains.
-- Stop only when the backlog is drained, an owner-only decision is required, or an
-  external blocker is recorded in `TODO.md` with what was tried and the next step.
-- Record newly discovered defects, missing tests and technical debt in `TODO.md`
-  immediately; do not rely on conversation memory.
-- `TODO.md` marks: `[ ]` todo, `[~]` claimed, `[?]` written but unverified, `[x]`
-  done, `[!]` blocked, `[-]` dropped. Only `[x]` means finished, and it needs a
-  `VERIFY` (or `CHANGE`) line.
-- For shared work, claim before starting (`./scripts/task.sh claim/heartbeat/release`)
-  and do not leave an expired claim on disk. Skip leasing for ordinary single-agent
-  work.
-- Ordinary engineering decisions — refactors, tests, docs, build/CI fixes, commits —
-  need no permission. Ask before destructive, irreversible or security-sensitive
-  actions. Never manufacture busywork.
-- Prefer delivering integrated, verified features over gold-plating or perpetual
-  restructuring.
+Everything else — task leases, STATUS logs, skill minutiae — is detail in those
+documents, not a gate on doing the work.
 
 ## Build, test, run
 
 ```bash
 ./build.sh                          # default fast build -> build-fast/
-./build.sh --tests --test           # build test binaries, run headless-safe suites
+./build.sh --tests --test           # build + run headless-safe suites
 ./build.sh --run <TestFunction>     # one QTest function, no ctest
-./build.sh --release --test         # optimized build + headless-safe ctest
 ctest --test-dir build/tests --output-on-failure
-./build.sh --budget                 # resource budget, builds nothing
-```
-
-Profiles: `--fast` (`build-fast/`), `--debug` (`build-debug/`), `--release`
-(`build/`), `--tsan` (`build-tsan/`), `--asan` (`build-asan/`), `--ubsan`
-(`build-ubsan/`). Each keeps its own directory; never mix one profile's flags into
-another's tree. See `./build.sh --help` for `--target`, `--clean`, `--rebuild` and
-tuning options.
-
-Run the app: `build*/chadvis-projectm-qt.app/Contents/MacOS/chadvis-projectm-qt` on
-macOS (the target is a `MACOSX_BUNDLE`), `build*/chadvis-projectm-qt` elsewhere.
-
-For current Qt API questions use the `qt-documentation` MCP configured in
-`.opencode/opencode.jsonc`; `.clangd` provides live C/C++ diagnostics.
-
-Sanitizers:
-
-```bash
-./build.sh --tsan --tests && ./build.sh --tsan --safe
-./build.sh --asan --tests && ./build.sh --asan --safe
-./build.sh --ubsan --tests
-```
-
-Lint and guards:
-
-```bash
-./scripts/lint-qml.sh                    # needs a configured build; uses its qmllint target
-python3 scripts/check-theme-contrast.py  # no build required
-clang-format -i <files>                  # root .clang-format
-./scripts/check-workflows.py             # after editing .github/workflows/
-./scripts/check-safe-tests.py
-./scripts/check-thread-handoffs.py
+./scripts/lint-qml.sh               # needs a configured build
+python3 scripts/check-theme-contrast.py
 ./scripts/check-endpoints.py --baseline 111
-./scripts/check-test-asserts.py
-./scripts/check-integration-fresh.py
 ```
 
-## Testing truths
+Profiles: `--fast`, `--debug`, `--release`, `--tsan`/`--asan`/`--ubsan` (each
+keeps its own `build-<profile>/`; never mix flags across trees).
 
-- `ctest --test-dir build` discovers **zero** tests and still exits 0: the generated
-  `CTestTestfile.cmake` lives in `<profile>/tests`, not `<profile>`. Use
-  `ctest --test-dir build/tests` and read the test count, not just the exit code.
-- `SAFE_TESTS` in `build.sh` is both the `--tests` build list and the `--safe` run
-  list, and must contain every entry in `scripts/safe-tests.txt`. A new headless-safe
-  test needs an `add_test()` entry and a `SAFE_TESTS` entry, or `--tests` never builds
-  it and `--test` never runs it.
-- `integration_tests` is deliberately outside the `--tests` list. Before trusting an
-  integration result run `./scripts/check-integration-fresh.py`; rebuild it with
-  `./build.sh --target integration_tests`.
-- `integration_gl_tests` is the only automated proof of the GL framebuffer and
-  recording path. A skip is not a pass; a green headless run proves nothing about
-  OpenGL, audio, recording, or long-duration stability.
-- Sanitizer findings exit 66 (TSan) or 67 (ASan); any other non-zero exit means the
-  lane itself broke, not that it was clean. `detect_leaks` is unsupported on macOS.
-- A build directory remembers the Qt prefix it was configured with. Use `--rebuild`
-  for a clean tree; build directories are deleted, never archived.
+**Testing traps:**
+
+- `ctest --test-dir build` discovers **zero** tests and still exits 0. Use
+  `build/tests` and read the test count.
+- `SAFE_TESTS` in `build.sh` must contain every entry in `scripts/safe-tests.txt`.
+  A new headless-safe test needs an `add_test()` and a `SAFE_TESTS` entry, or it
+  never builds or runs.
+- `integration_tests` / `integration_gl_tests` are outside `--tests`. A skip is
+  not a pass; a green headless run proves nothing about OpenGL, audio or
+  recording. Check `./scripts/check-integration-fresh.py` before trusting one.
+- Sanitizer findings exit 66 (TSan) / 67 (ASan); any other non-zero exit means
+  the lane broke. Never claim an untested feature works.
 
 ## Code conventions
 
-- C++23, enforced at configure time. Qt6 + Qt Quick/QML. CMake + Ninja. CPM for
-  source dependencies; projectM discovery in `cmake/FindProjectM4.cmake`. SQLite for
-  persistent local data.
-- Expected failures return `vc::Result<T>` or `std::expected` (the tree is migrating
-  from the former). Reserve exceptions for genuinely exceptional paths; never swallow
-  remote API, database, file, FFmpeg, audio-device or threading errors silently.
-- Log through the `Logger` wrapper (`LOG_*` macros, spdlog). Do not add ad-hoc console
-  output or new `fmt` uses.
-- One primary responsibility per class; roughly 200–300 implementation lines is a soft
-  target, not a hard limit. Organise by architectural role, not by file type.
-- QML: reusable components, presentation separate from logic, no network/database/
-  audio work on the UI thread, consistent spacing and theme tokens.
-- Configuration is a first-class feature: `config/default.toml` with snake_case keys
-  (unknown keys are silently dropped), sensible defaults, validation, and docs. CLI
-  flags override the TOML config. Credentials are the exception and never go in TOML.
-- Credentials go through `CredentialStore`; the plaintext backend stays gated.
-- SQLite: transactions, indexes, foreign keys, reversible or tracked migrations.
-  Synchronisation must not duplicate remote data or overwrite unrelated local data.
-- Inherited code is not automatically correct: understand its behaviour, fix nearby
-  defects, improve structure where it materially helps, and avoid wholesale rewrites.
-- Do not introduce a framework or major dependency without a concrete benefit.
+- C++23 (enforced at configure), Qt6/QML, CMake + Ninja, CPM deps, SQLite.
+- Expected failures return `vc::Result<T>` / `std::expected`. Log through the
+  `Logger` (`LOG_*`); no ad-hoc console output or new `fmt` uses. Never swallow
+  API/DB/file/FFmpeg/audio/threading errors silently — name the reason.
+- One responsibility per class (~200–300 impl lines is a soft target). QML:
+  reusable components, presentation separate from logic, no network/DB/audio on
+  the UI thread, theme tokens only.
+- Config is first-class: `config/default.toml`, snake_case keys (unknown keys
+  are silently dropped), CLI flags override TOML. **Credentials never go in
+  TOML** — they go through `CredentialStore`.
+- SQLite: transactions, indexes, foreign keys, tracked migrations. Sync must
+  not duplicate remote data or overwrite unrelated local data.
+- Inherited code is not automatically correct, but avoid wholesale rewrites.
+  No new framework/dependency without a concrete benefit.
+
+## Suno integration
+
+- `src/suno/CapturedHosts.cpp` is the trusted-host allowlist. A host enters
+  only after direct observation; third-party docs are a lead, never an
+  allowlist entry. Never send authenticated requests outside it.
+- Evidence in `docs/suno_api/`, graded `[T1]` / `[LEAD]` / `[VERIFY]`. The
+  source is authoritative when docs and code disagree. **Never commit or print**
+  cookies, tokens, session ids, raw bodies, account/clip ids, full media URLs,
+  or private user text. Log `url.path()`, not `url.toString()`.
+- Prefer the capture probe in `docs/suno_api/capture/` over a browser.
+  Credit-bearing generation is permitted for research — one representative
+  operation per unknown, then record it.
+- Fail closed whenever an incorrect operation could modify the wrong object.
+  The same applies to UI: an unexplained disabled control is a bug — every
+  gated verb says which layer refused it and why.
 
 ## CI
 
-Workflows: `guards.yml` (fast repository guards, no Qt), `build.yml` (Ubuntu
-GCC/Clang and macOS: build, QML lint, headless gate), `windows.yml` (Release +
-`windeployqt` artifact), `asan.yml` and `tsan.yml` (sanitizer lanes), `release.yml`
-(only through `scripts/release.sh`).
+Every lane is **dispatch-only** (no push/PR triggers — Actions minutes are
+scarce). Dispatch by hand with `gh workflow run <file> --ref main` after
+inspecting the workflow. Never add `push:`/`pull_request:` triggers back, never
+hide failures with `continue-on-error`, and run
+`./scripts/check-workflows.py` after editing workflows. Releases go only
+through `./scripts/release.sh`; never dispatch `release.yml` by hand.
 
-- **Every lane is dispatch-only.** No workflow runs on a push or a pull request:
-  five lanes per commit, three of them full Qt builds, is how this repository
-  reached four figures of workflow runs against a free Actions allowance.
-  `windows.yml` is also `workflow_call`, because `release.yml` calls it, and
-  `release.yml` keeps its tag trigger. Dispatch a lane by hand with
-  `gh workflow run <file> --ref main`, or Actions > the workflow > Run workflow.
-- Inspect a workflow before dispatching it; only dispatch ones that support
-  `workflow_dispatch`.
-- `./scripts/release.sh` dispatches the `build` and `windows` gates itself and
-  waits for them, so a release still cannot ship an unbuilt commit.
-- Do not put `push:` or `pull_request:` back in a workflow to "keep the gate
-  honest". Decide that the minutes are affordable first, and record it in
-  `CHANGELOG.md`.
-- Never hide a failing gate with `continue-on-error`. A dispatched run is not a
-  successful run — inspect jobs, logs and artifacts.
-- Repeated YAML keys can parse locally and still be rejected by GitHub; run
-  `./scripts/check-workflows.py` after editing workflows.
+## Git
 
-## Suno integration and credentials
-
-- `src/suno/CapturedHosts.cpp` is the trusted-host allowlist. A host enters only after
-  direct observation from this client or an authenticated investigation; third-party
-  documentation is a lead, never an allowlist entry. Never send authenticated requests
-  or automatic remote image requests outside the allowlist.
-- Evidence lives in `docs/suno_api/`. Record status, path, request/response shape,
-  pagination and error behaviour, graded `[T1]` / `[LEAD]` / `[VERIFY]`. The source is
-  authoritative when docs and implementation disagree.
-- Sanitise everything: never commit or print cookies, bearer tokens, session
-  identifiers, raw response bodies, account or clip identifiers, complete media URLs,
-  or private user text. Log `url.path()`, not `url.toString()`.
-- Prefer the capture probe in `docs/suno_api/capture/` over a browser. Authenticated
-  browser inspection is permitted when a probe cannot establish the behaviour.
-- Credit-bearing generation is permitted for API research; prefer one representative
-  operation per unknown behaviour, then record the result.
-- Require explicit owner approval for account deletion, irreversible library or
-  playlist destruction, and destructive bulk operations. Fail closed whenever an
-  incorrect operation could modify the wrong object or cause partial writes.
-
-## Git and changelog
-
-- Start a session with `git status --short --branch`, `git log -5 --oneline`,
-  `git diff`. Do not discard or silently incorporate unrelated pre-existing changes.
-- Commit at verified checkpoints with messages that explain the change. Update docs and
-  `CHANGELOG.md` (`[Unreleased]`) in the same commit as the behaviour.
-- Never force-push, delete remote branches, rewrite shared history, or merge unrelated
-  work without explicit authorization.
-- Never permanently delete source as a shortcut: move it to `.backup_graveyard/` with a
-  timestamp suffix (gitignored). Never park `build*/` trees; delete them.
-- Do not commit build output, caches, or anything containing a credential.
-
-## Release
-
-`./scripts/release.sh` is the only release path; never dispatch `release.yml` by hand.
-With no flags it creates a **pre-release** tagged `v<version.txt>-build.<sha>`. A real
-release is `./scripts/release.sh --tag vX.Y.Z`; `--dry-run` checks without
-dispatching, `--verify` re-checks the last release's assets. It requires a clean tree,
-HEAD on `origin/main`, a non-empty `[Unreleased]`, and a green gate at the release
-commit. Never weaken release safeguards to make a release pass.
-
-## Agent skills
-
-`.opencode/skills/<name>/SKILL.md` is canonical and the directory name must match the
-frontmatter `name`. `.claude/skills` and `.workbuddy-ai/skills` are symlinks to it, so
-edit only the canonical copy; Kilo reads `.kilo/rules/*.md`. No loose Markdown at the
-skills root, no trailing spaces in directory names. Inventory: `docs/dev/SKILLS.md`.
+- Commit at verified checkpoints; messages explain the change. Update
+  `CHANGELOG.md` `[Unreleased]` in the same commit as behaviour changes.
+- Never force-push, delete remote branches, or rewrite shared history.
+- Never permanently delete source as a shortcut: move it to
+  `.backup_graveyard/` with a timestamp suffix (gitignored). Delete build
+  trees instead of parking them. Never commit build output or credentials.
+- Start from `git status --short --branch` and `git log -5 --oneline`; do not
+  discard or silently incorporate unrelated pre-existing changes.
 
 ## Communication
 
-Be concise. Report what changed, what works, what was verified, and what is blocked.
-Never claim an untested feature works, and never present skipped tests as evidence.
-Do not narrate every command.
+Be concise. Report what changed, what works, what was verified, what is
+blocked. Do not narrate every command.
