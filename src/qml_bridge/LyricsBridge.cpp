@@ -17,25 +17,15 @@ namespace {
 constexpr vc::f32 kMillisecondsPerSecond = 1000.0f;
 constexpr vc::f32 kCentisecondsPerSecond = 100.0f;
 
-/// One message for every entry point that needs lyrics. The file writers and
-/// the string builder all refuse the same way, and they must keep refusing the
-/// same way: a caller that gets a different string from the string builder
-/// than from exportToAss has no way to tell it is the same condition.
+/// One message for every lyrics entry point: a caller must see the same refusal
+/// text whichever path it took.
 constexpr auto kNoLyricsMessage = "No lyrics are loaded.";
 
-// ── SRT and LRC layout ──────────────────────────────────────────────────────
-//
-// The two formats with a single consumer, so they stay here. What they share
-// with the ASS writer -- the seconds-to-whole-units conversion -- does not, and
-// is `vc::LyricsExport::toTimeUnits`, one layer down: three copies of a rounding
-// rule is three places for it to drift. Each call site passes its own scale; see
-// the comment there for why the scale is a parameter and why the non-finite
-// guard is the defect the helper exists for.
-//
-// formatSrtTime is gone: exportToSrt formats each end through
-// formatSrtMilliseconds directly, because it has to widen an inverted span
-// before formatting, so the seconds-taking wrapper had no caller left. The
-// compiler said so.
+// ── SRT and LRC layout ──
+// Single-consumer formats, so they stay here. The seconds-to-whole-units
+// conversion they share with the ASS writer lives one layer down as
+// `vc::LyricsExport::toTimeUnits`: three copies of a rounding rule are three
+// chances to drift.
 
 QString formatSrtMilliseconds(const qint64 totalMs) {
     const qint64 hours = totalMs / 3600000;
@@ -79,34 +69,12 @@ bool writeExportFile(const QString& path, const QByteArray& contents, QString& e
 }
 
 /// An LRC metadata value, for [ti:] and [ar:].
-///
-/// Same newline rule the ASS header escaper uses (now
-/// `vc::LyricsExport`'s, in src/lyrics), and for the same reason: a record is
-/// one line, so a newline in the value would end the tag early and leave the
-/// remainder to be read as a record of its own.
-///
-/// LRC adds a second hazard that ASS does not have, because LRC defines no
-/// escape syntax at all -- there is no way to write a literal `[`. A `[` in a
-/// title is therefore not merely cosmetically ambiguous, it is re-read as the
-/// start of a tag. This repository's own parser demonstrates it: fromLrc
-/// (LyricsData.cpp) matches timestamps with an *unanchored* regex_search, so a
-/// title of `Song [00:30] Live` exported as `[ti:Song [00:30] Live]` comes back
-/// as a phantom lyric line at 30 seconds, with the trailing ` Live]` as its
-/// text. Third-party players that parse [ti:]/[ar:] as tags would instead
-/// truncate the value at the bracket.
-///
-/// So the brackets are *substituted* rather than escaped -- there is no escape
-/// to use. U+FF3B and U+FF3D (fullwidth square brackets) are the substitution
-/// because they are visually still brackets, so the title still reads
-/// correctly, and they cannot match any LRC tag grammar. Dropping the
-/// character instead would silently lose data, and a space would run two words
-/// together.
-///
-/// Both ends are substituted, not just the opening one. Substituting only `[`
-/// was measurably worse: it leaves the value visually unbalanced, and the
-/// surviving ASCII `]` still gives a tag reader something to truncate at. With
-/// both, the file's remaining ASCII brackets are exactly its real tag
-/// delimiters, which is a checkable invariant rather than a hope.
+/// Newlines would end the tag early (same rule as the ASS header escaper).
+/// LRC defines no escape syntax at all, and a literal `[` is re-read as a tag:
+/// fromLrc matches timestamps unanchored, so `[ti:Song [00:30] Live]` returns as
+/// a phantom lyric at 30 s. Both brackets are therefore substituted with U+FF3B
+/// and U+FF3D — still bracket-looking, but matchable by no tag grammar, so the
+/// file's remaining ASCII brackets are exactly its real delimiters.
 QString lrcHeaderValue(const QString& value) {
     QString cleaned = value;
     cleaned.replace(QLatin1Char('\n'), QLatin1Char(' '));
@@ -212,9 +180,9 @@ bool LyricsBridge::transcriptionAvailable() const {
     if (transcriber_) {
         return transcriber_->isAvailable();
     }
-    // Before the first attempt the only question answerable without a model path
-    // is "is the CLI installed". A model is supplied per call, so availability
-    // is re-asked at call time and this must not be cached as the verdict.
+    // Without a model path the only answerable question is "is the CLI
+    // installed". A model is supplied per call, so do not cache this as the
+    // verdict.
     return !vc::lyrics::WhisperTranscriber::probeExecutable().isEmpty();
 }
 
@@ -372,13 +340,10 @@ void LyricsBridge::exportToSrt(const QString& path) {
             continue;
         }
         // Widen by a second when the end precedes the start, then floor in the
-        // OUTPUT unit. Both steps are needed and they are not the same check.
-        // The float comparison is true for an infinite endTime, which the
-        // non-finite guard then maps to 0 -- so widening alone would emit a
-        // backwards cue (00:00:01,000 --> 00:00:00,000), and a player discards
-        // a cue whose End <= Start outright. The floor is inert for every
-        // well-formed finite line, so it changes no golden byte. This mirrors
-        // exportToAss's std::max(start + 1, end) for the same reason.
+        // OUTPUT unit — two different checks. The float comparison is true for an
+        // infinite endTime, which the non-finite guard maps to 0, so widening alone
+        // still emits a backwards cue that players discard outright. The floor is
+        // inert for well-formed lines. Mirrors exportToAss's std::max(start + 1, end).
         const qint64 startMs =
                 vc::LyricsExport::toTimeUnits(line.startTime, kMillisecondsPerSecond);
         qint64 endMs =
@@ -409,11 +374,8 @@ void LyricsBridge::exportToLrc(const QString& path) {
 
     QString output;
     const auto& lyrics = s_sync->getLyrics();
-    // Escaped because these come from a remote payload: see lrcHeaderValue for
-    // why a `[` here is a correctness problem and not a cosmetic one. The
-    // header is the only part of an LRC file with a tag grammar -- a lyric line
-    // is `[mm:ss.xx]text` and its text is whatever follows, so nothing in the
-    // timed lines needs the same treatment.
+    // Escaped because these come from a remote payload (see lrcHeaderValue). Only
+    // the header has a tag grammar: a lyric line is `[mm:ss.xx]text`.
     if (!lyrics.title.empty()) {
         output += QStringLiteral("[ti:%1]\n")
                           .arg(lrcHeaderValue(QString::fromStdString(lyrics.title)));
@@ -444,11 +406,9 @@ void LyricsBridge::exportToAss(const QString& path) {
         return;
     }
 
-    // The document is assembled one layer down, in vc::LyricsExport, because the
-    // recorder muxes the same bytes into a subtitle stream and must not have to
-    // reach up into a QML bridge for them. The raw bytes go to the file rather
-    // than a QString round trip: the document is UTF-8 by construction, and the
-    // muxer consumer wants exactly what the writer produced.
+    // Assembled one layer down in vc::LyricsExport: the recorder muxes the same
+    // bytes and must not reach up into a QML bridge. Raw bytes go to the file
+    // (UTF-8 by construction) so the muxer gets exactly what the writer wrote.
     const std::string document = vc::LyricsExport::toAssDocument(s_sync->getLyrics());
     QString error;
     if (!writeExportFile(path,
@@ -508,46 +468,28 @@ QVariantList LyricsBridge::getUpcomingLines(int count) const {
         return result;
     }
 
-    // This is the same overflow getContextLines had, one function up: the
-    // window used to be `start + count`, and `count` arrives from QML as an
-    // int, so any count near INT_MAX wrapped the end index negative, the loop
-    // never ran, and the caller got an empty list with no error. The window is
-    // therefore measured as a distance to the last line rather than summed, and
-    // every subscript is proven by the same vc::checkedIndex gate LyricsData,
-    // LyricsSync and getContextLines use, so there is one bounds gate in the
-    // whole path. See upcomingLinesStopAtTheSongEndOnAnOversizedCount.
+    // Same overflow as getContextLines: `start + count` wraps negative for a count
+    // near INT_MAX, the loop never runs and the caller gets an empty list with no
+    // error. Measure the window as a distance to the last line instead, and gate
+    // every subscript with vc::checkedIndex (one bounds gate in the whole path).
+    // See upcomingLinesStopAtTheSongEndOnAnOversizedCount.
     const int last = static_cast<int>(lines.size()) - 1;
 
-    // The start is chosen from the bounds rather than by `currentLineIndex_ + 1`,
-    // which is signed overflow for the one value INT_MAX -- and it is a value
-    // this surface can be handed, because currentLineIndex_ is just the last
-    // position it was told about. An index at or past the last line has nothing
-    // upcoming, so the window is empty and the addition is never reached.
-    //
-    // The anchor is deliberately NOT getContextLines' anchor. There, an unset
-    // currentLineIndex_ means "the first line is the current one", so line 0 is
-    // included. Here the same unset index has always meant "nothing is playing
-    // yet, so the whole song from the first line is still to come", so -1 keeps
-    // starting the window at line 0. Clamping the index to 0 and stepping off
-    // it would silently drop line 0 from the pre-render buffer.
+    // Start from the bounds, not `currentLineIndex_ + 1`: that is signed overflow
+    // at INT_MAX, a value this surface can be handed. An index at or past the last
+    // line has nothing upcoming, so the addition is never reached.
+    // The anchor is deliberately not getContextLines': here an unset index means
+    // "nothing is playing yet, the whole song is still to come", so -1 starts at
+    // line 0 — the pre-render buffer must not lose it.
     const int start = currentLineIndex_ < 0
         ? 0
         : (currentLineIndex_ >= last ? static_cast<int>(lines.size()) : currentLineIndex_ + 1);
 
-    // The window is the distance to the last line, not a sum with the caller's
-    // count, so it cannot overflow for any `count` at all. Both ends of the
-    // subtraction are bounded above by lines.size(), so the distance is itself
-    // in [0, lines.size()] and the lower clamp is belt-and-braces rather than
-    // load-bearing; the upper clamp is the count, which is the same pair of
-    // bounds getContextLines applies per side. A negative count never reaches
-    // here: the count <= 0 refusal above is that clamp applied to the whole
-    // window, since a single span has no "other side" to fall back on, exactly
-    // as getContextLines(-1, -1) is refused. That refusal is also what keeps
-    // std::clamp's lo <= hi precondition true here.
-    //
-    // start + window is therefore at most lines.size(), so the loop bound is a
-    // real subscript ceiling and not another sum of caller-supplied values.
-    // `count` is never added to anything; it is only ever compared against.
+    // A distance, never a sum with the caller's count, so it cannot overflow for
+    // any count. Both ends are bounded by lines.size(), so the distance is in
+    // [0, lines.size()] and `start + window` is at most lines.size() — a real
+    // subscript ceiling. A negative count is refused above, which is also what
+    // keeps std::clamp's lo <= hi precondition true here.
     const int window = std::clamp(last - start + 1, 0, count);
 
     for (int index = start; index < start + window; ++index) {
@@ -568,33 +510,23 @@ QVariantList LyricsBridge::getContextLines(int before, int after) const {
         return result;
     }
 
-    // This is the bridge's own copy of the context-window query, and it cannot
-    // be merged into LyricsSync::getContextLines because the two pick the
-    // centre differently and that difference is user-visible:
-    //
-    //   * this surface anchors on its own cached currentLineIndex_ and treats
-    //     "no active line" as the start of the song, so it always returns at
-    //     least line 0. LyricsSync anchors on currentPos_.lineIndex and returns
-    //     nothing when that is unset. QML depends on the anchor, and the bridge
-    //     is constructed lazily by the QML engine, so a page opened after
-    //     playback started genuinely has currentLineIndex_ == -1.
-    //   * LyricsSync takes a size_t window; this takes int, so a negative window
-    //     from QML has no LyricsSync equivalent at all.
-    //
-    // So the window arithmetic is shared -- measured as a distance to the first
-    // and last line rather than summed, and every subscript proven by the same
-    // vc::checkedIndex gate LyricsData and LyricsSync use -- but the centre
-    // rule stays here, deliberately. Collapsing it is a behaviour change and
-    // needs a product decision, not a refactor. See
-    // bridgeContextLinesMatchLyricsSyncExceptAtTheAnchor for the pinned
-    // agreement, and for the one place the two answers differ.
+    // The bridge's own copy of the context-window query, deliberately not merged
+    // into LyricsSync::getContextLines — the centre rule differs in a user-visible
+    // way:
+    //   * here the anchor is the cached currentLineIndex_, and "no active line"
+    //     means the start of the song, so line 0 is always returned. LyricsSync
+    //     anchors on currentPos_.lineIndex and returns nothing when unset. The
+    //     bridge is built lazily, so a page opened mid-playback really has -1.
+    //   * this takes int (QML can pass a negative window); LyricsSync takes size_t.
+    // The arithmetic is shared and every subscript goes through vc::checkedIndex;
+    // collapsing the centre rule is a product decision, not a refactor. See
+    // bridgeContextLinesMatchLyricsSyncExceptAtTheAnchor.
     const int last = static_cast<int>(lines.size()) - 1;
     const int center = std::clamp(currentLineIndex_, 0, last);
 
-    // before/after arrive from QML as an int, so `center + after + 1` overflows
-    // for any `after` near INT_MAX: it wrapped `end` negative, the loop below
-    // never ran, and the caller got an empty list with no error. Clamp each
-    // span to the distance actually available before adding.
+    // before/after arrive as int, so `center + after + 1` wraps `end` negative near
+    // INT_MAX and the caller gets an empty list. Clamp each span to the distance
+    // available before adding.
     const int start = center - std::min(std::max(0, before), center);
     const int end = center + 1 + std::min(std::max(0, after), last - center);
 

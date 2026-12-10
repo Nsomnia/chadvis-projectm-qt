@@ -1,11 +1,8 @@
 #pragma once
 // RenderVerdict.hpp -- the batch renderer's threading verdict and its name.
 //
-// Minimal slice absorbed from OffscreenRenderSpike (T0400): the probe (.cpp,
-// ~1000 lines of live GL measurement) moved to test-only, and only the
-// vocabulary types production needs — RenderThreadVerdict + toString +
-// offscreenVerdictMaxConcurrency — remain compiled into the app. The measured
-// answer is carried here in prose, not re-measured in production code.
+// The minimal slice of OffscreenRenderSpike production needs; the live GL probe is
+// test-only now. The measured answer lives here in prose, not in shipped code.
 
 #include "util/Types.hpp"
 

@@ -10,16 +10,15 @@ ColumnLayout {
 
     spacing: Theme.spacingMedium
 
-    // One status line for the whole panel, fed by both bridges that can fail in
-    // it. It used to not exist at all: RecordingBridge::recordingError had zero
-    // QML consumers, so a failed start or stop was logged and never seen. The
-    // burn-in pass adds a second, slower operation to the same panel, so it
-    // shares the line rather than growing a second one that could contradict it.
+    // One status line for the panel, fed by both bridges that can fail in it. It
+    // did not exist before: recordingError had zero QML consumers, so a failed
+    // start or stop was logged and never seen. Burn-in shares the line rather
+    // than growing a second one that could contradict it.
     property string statusText: ""
     property bool statusIsError: false
 
-    // A file path in this panel is longer than the dock is wide, so the visible
-    // text names the file and the tooltip carries the whole path.
+    // A path is longer than the dock is wide, so the visible text names the file
+    // and the tooltip carries the whole path.
     function fileName(path) {
         if (!path)
             return ""
@@ -27,17 +26,16 @@ ColumnLayout {
         return parts.length > 0 ? parts[parts.length - 1] : path
     }
 
-    // One place, because a string the panel states twice is a string that will
-    // eventually be stated two different ways.
+    // Stated once: a string the panel states twice will eventually be stated two
+    // different ways.
     readonly property string burnInDescription: RecordingBridge.burnInInputFile.length === 0
         ? ""
         : fileName(RecordingBridge.burnInInputFile) + " + "
           + fileName(RecordingBridge.burnInSubtitleFile)
           + " → " + fileName(RecordingBridge.burnInOutputFile)
 
-    // QML's url value type has no toLocalFile(), so replicate
-    // QUrl::toLocalFile here: strip the scheme, percent-decode, and drop the
-    // extra slash before a Windows drive letter ("file:///C:/x" -> "C:/x").
+    // QML's url type has no toLocalFile(), so replicate QUrl::toLocalFile: strip
+    // the scheme, percent-decode, drop the extra slash before a Windows drive.
     function toLocalFilePath(url) {
         const s = url.toString()
         if (!s.startsWith("file://"))
@@ -48,9 +46,7 @@ ColumnLayout {
         return path
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // HEADER (Removed redundant ToolBar since it's in an accordion)
-    // ═══════════════════════════════════════════════════════════
+    // ── Header ──
 
     RowLayout {
         Layout.fillWidth: true
@@ -60,8 +56,7 @@ ColumnLayout {
             id: recordButton
             text: RecordingBridge.isRecording ? "Stop" : "Record"
             icon: RecordingBridge.isRecording ? "qrc:/qt/qml/ChadVis/resources/icons/stop.svg" : "qrc:/qt/qml/ChadVis/resources/icons/record.svg"
-            // FIX: was inverted (`!isRecording`) — active recording now
-            // shows the emphasized/highlighted state.
+            // Was inverted, so an active recording showed the unemphasised state.
             highlighted: RecordingBridge.isRecording
             Accessible.name: RecordingBridge.isRecording ? "Stop recording" : "Start recording"
             onClicked: {
@@ -82,7 +77,6 @@ ColumnLayout {
 
         Item { Layout.fillWidth: true }
 
-        // Pulse indicator
         PulseIndicator {
             active: RecordingBridge.isRecording
             baseColor: Theme.recording
@@ -90,9 +84,7 @@ ColumnLayout {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // STATUS
-    // ═══════════════════════════════════════════════════════════
+    // ── Status ──
 
     Text {
         Layout.fillWidth: true
@@ -120,7 +112,7 @@ ColumnLayout {
     Connections {
         target: LyricsBridge
 
-        // The sidecar's arrival is the only thing that can unblock the burn-in
+        // The sidecar's arrival is the only thing that unblocks the burn-in
         // button, and the bridge learns it from the filesystem. Re-notifying here
         // enables the button from the event that created the file instead of on
         // the next unrelated repaint.
@@ -136,9 +128,7 @@ ColumnLayout {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // SETTINGS GRID
-    // ═══════════════════════════════════════════════════════════
+    // ── Settings grid ──
 
     GridLayout {
         Layout.fillWidth: true
@@ -220,9 +210,7 @@ ColumnLayout {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // LIVE STATS (Visible only when recording)
-    // ═══════════════════════════════════════════════════════════
+    // ── Live stats (recording only) ──
 
     Rectangle {
         Layout.fillWidth: true
@@ -276,22 +264,15 @@ ColumnLayout {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // KARAOKE BURN-IN (optional post-pass over a finished file)
-    // ═══════════════════════════════════════════════════════════
+    // ── Karaoke burn-in (optional post-pass) ──
     //
-    // Deliberately not a single "Burn in" button. Burn-in is a second, slower
-    // operation on a file that already exists, it writes a *new* file, and it
-    // does not exist at all on a build without libavfilter. A lone button would
-    // have to be silently dead on one build, would have nothing to say about the
-    // file it is about to create, and would leave the user unable to tell a
-    // finished pass from one that never started. So it is described before it is
-    // offered: what it reads, what it will write, and why it cannot run right
-    // now.
-    //
-    // The style is the panel's existing one throughout -- AppButton, PulseIndicator,
-    // a caption in Theme.textSecondary -- so this reads as part of the Record tab
-    // rather than as a new feature bolted onto it.
+    // Deliberately not a single Burn in button: burn-in is a second, slower
+    // operation on a file that already exists, it writes a NEW file, and it does
+    // not exist on a build without libavfilter. A lone button would be silently
+    // dead on one build, could say nothing about the file it creates, and would
+    // leave the user unable to tell a finished pass from one that never started.
+    // So it is described before it is offered: what it reads, what it writes, and
+    // why it cannot run.
 
     SectionHeader {
         Layout.fillWidth: true
@@ -315,9 +296,8 @@ ColumnLayout {
             ToolTip.delay: 300
         }
 
-        // The panel's own word for "working": the Record/Stop row uses exactly
-        // this indicator for a running capture, so a running pass is not a new
-        // visual idea.
+        // The panel's own word for working: the Record row uses exactly this
+        // indicator for a running capture.
         PulseIndicator {
             active: RecordingBridge.burnInRunning
             baseColor: Theme.accent
@@ -325,9 +305,8 @@ ColumnLayout {
         }
     }
 
-    // Named before the click, so nothing is ever created by surprise and the
-    // refusal to overwrite is a fact on screen rather than an error after the
-    // fact.
+    // Named before the click, so nothing is created by surprise and the refusal
+    // to overwrite is a fact on screen rather than an error afterwards.
     Text {
         Layout.fillWidth: true
         visible: root.burnInDescription.length > 0
@@ -338,9 +317,9 @@ ColumnLayout {
     }
 
     // One reason, not four booleans: an unsupported build, a missing sidecar and
-    // a name collision are three different problems with three different fixes,
-    // and a disabled button says none of them. Warning rather than error colour
-    // because none of these is a failure -- the pass simply is not available yet.
+    // a name collision need three different fixes, and a disabled button states
+    // none of them. Warning rather than error colour because none of these is a
+    // failure — the pass is just not available yet.
     Text {
         Layout.fillWidth: true
         visible: RecordingBridge.burnInBlockedReason.length > 0
@@ -351,9 +330,8 @@ ColumnLayout {
     }
 
     // The sidecar is what burnInSubtitles() reads, so the panel is also where it
-    // is written -- one name, one owner, rather than a user-chosen filename in a
-    // different dialog that would then not match what the pass looks for. This is
-    // the exportToAss entry point that had no QML caller at all.
+    // is written: one name, one owner, rather than a user-chosen filename in
+    // another dialog that would not match what the pass looks for.
     AppButton {
         Layout.fillWidth: true
         text: "Save karaoke subtitles (.ass)"

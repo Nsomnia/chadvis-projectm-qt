@@ -18,9 +18,7 @@ namespace fs = std::filesystem;
 
 namespace vc::pm {
 
-/**
- * @brief Configuration for the projectM visualizer.
- */
+/// Configuration for the projectM visualizer.
 struct ProjectMConfig {
     u32 width{1920};
     u32 height{1080};

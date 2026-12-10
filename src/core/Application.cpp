@@ -83,11 +83,8 @@ Application::~Application() {
 
 // ─── Table-driven flag name list for findClosestMatch ──────────────────────
 std::vector<std::string_view> Application::allFlagNames() {
-    // T0207: expanded from CliArgs.inc via Cli::cliArgTable() — the table is
-    // the single source of truth, so typo suggestions can never go stale.
-    // T0211: also cover short names and the meta flags, which live outside
-    // the table (special cases in parseArgsFrom) and were previously
-    // unsuggestable.
+    // Built from Cli::cliArgTable() so suggestions cannot go stale, plus the
+    // short names and meta flags that live outside the table (T0207, T0211).
     std::vector<std::string_view> names;
     for (const auto& arg : Cli::cliArgTable()) {
         names.push_back(arg.longName);
@@ -106,17 +103,13 @@ std::vector<std::string_view> Application::allFlagNames() {
 
 Result<AppOptions> Application::parseArgs() { return parseArgsFrom(argc_, argv_); }
 
-// Pure parsing seam: the same grammar as parseArgs(), but driven by explicit
-// argv so tests can pin flag combinations without constructing an Application
-// (whose destructor tears down the global logger mid-test-binary). The
-// parameter names deliberately carry the member convention: the table-driven
-// body below reads argc_/argv_ throughout, and in this static scope those are
-// parameters, not members.
+// Pure parsing seam: same grammar as parseArgs(), but driven by explicit argv so
+// tests need no Application (whose destructor tears down the global logger).
+// The member-style parameter names are deliberate: the body reads argc_/argv_.
 namespace {
-// T0211: strict number parsing. std::stoi/std::stof accept prefixes
-// ("12x" -> 12) and throw on garbage; from_chars + full-consumption rejects
-// both. Floats avoid std::from_chars (spotty libstdc++ support) via a strict
-// decimal validator + strtof on the validated token.
+// Strict number parsing (T0211): std::stoi/stof accept prefixes ("12x" -> 12) and
+// throw; from_chars + full consumption rejects both. Floats avoid from_chars
+// (spotty libstdc++) via a strict validator + strtof on the validated token.
 bool parseStrictInt(std::string_view s, int& out) {
     if (s.empty()) return false;
     const char* first = s.data();
@@ -144,8 +137,8 @@ bool parseStrictFloat(std::string_view s, float& out) {
         if (!expDigits) return false;
     }
     if (i != s.size()) return false;
-    // Well-formed decimal float: strtof cannot fail (overflow -> HUGE_VAL,
-    // caught by the errno check).
+    // Well-formed decimal: strtof cannot fail; overflow -> HUGE_VAL, caught by
+    // the errno check.
     const std::string tmp(s);
     errno = 0;
     out = std::strtof(tmp.c_str(), nullptr);
@@ -192,20 +185,16 @@ Result<AppOptions> Application::parseArgsFrom(int argc_, const char* const argv_
                 Cli::printError("--generate-completion requires a shell argument (bash/zsh/fish)");
                 std::exit(1);
             }
-            // T0211: unknown shell is a usage error; generateCompletionScript
+            // Unknown shell is a usage error (T0211): generateCompletionScript
             // reports it, we set the exit code.
             const std::string_view shell(argv_[++i]);
             Cli::generateCompletionScript(shell);
             std::exit(shell == "bash" || shell == "zsh" || shell == "fish" ? 0 : 1);
         }
 
-        // ─── Table-driven flag parsing ─────────────────────
-        //
-        // Each per-type macro (CLI_BOOL, CLI_INT, etc.) expands to a
-        // self-contained if-block that matches the flag and parses the
-        // value with the correct type. Only the matching macro for each
-        // entry's type is ever invoked — wrong-type macros don't exist
-        // for that entry, so no invalid code is generated.
+        // ─── Table-driven flag parsing ──
+        // Each CLI_* macro expands to a self-contained if-block for its type;
+        // only the matching one is instantiated per entry.
 
         bool argHandled = false;
 
@@ -299,8 +288,8 @@ Result<AppOptions> Application::parseArgsFrom(int argc_, const char* const argv_
 
         if (argHandled) continue;
 
-        // ─── Positional input file ─────────────────────────
-        // T0211: arg[0] on an empty view is UB (e.g. `chadvis ""`).
+        // ─── Positional input file ──
+        // arg[0] on an empty view is UB (e.g. `chadvis ""`, T0211).
         if (!arg.empty() && arg[0] != '-') {
             opts.inputFiles.push_back(fs::path(arg));
             continue;
@@ -317,12 +306,10 @@ Result<AppOptions> Application::parseArgsFrom(int argc_, const char* const argv_
         return Result<AppOptions>::err(std::string("Unknown option: ") + std::string(arg));
     }
 
-    // ─── Post-parse validation ────────────────────────────
-    // Recording is wired to the visualizer window's GL context at init time
-    // (frameCaptured -> VideoRecorder, RecordingBridge::setVisualizer — all
-    // inside `if (!opts.headless)`), so --headless + --record cannot produce
-    // a file: no window, no frames. Refuse the combination at parse time
-    // rather than launching a batch session that silently never records.
+    // ─── Post-parse validation ──
+    // Recording hangs off the visualizer window's GL context, so --headless +
+    // --record cannot produce a file. Refuse it here rather than launch a batch
+    // session that silently never records.
     if (opts.headless && opts.startRecording) {
         Cli::printError("--headless and --record are mutually exclusive: recording "
                         "needs the visualizer window for its frames");
@@ -335,9 +322,8 @@ Result<AppOptions> Application::parseArgsFrom(int argc_, const char* const argv_
 // ─── CLI override helpers ──────────────────────────────────────────────────
 namespace {
 
-/// Apply an optional CLI override to a config field, with logging.
-/// Separate template params for optional value type and config field type
-/// to handle int→u32 and float→f32 conversions.
+/// Apply an optional CLI override to a config field, with logging. Separate
+/// template params for optional and field type (int->u32, float->f32).
 template <typename OptT, typename CfgT>
 void applyOverride(const std::optional<OptT>& optVal, CfgT& configField, std::string_view name) {
     if (optVal) {
@@ -372,10 +358,8 @@ void applyOverride(const std::optional<bool>& optVal, bool& configField, std::st
     }
 }
 
-/// Warn when a CLI override landed outside the parser's legal range and was
-/// pulled back by the clamp helpers below. Without this, --visualizer-fps 0
-/// quietly becoming 10 would just be a quieter version of the old bug, where
-/// it quietly stayed 60.
+/// Warn when a CLI override was out of range and the clamp helpers below pulled
+/// it back; otherwise a silently clamped flag is just a quieter bug.
 void warnIfClamped(const std::optional<int>& optVal, u32 effective, std::string_view name) {
     if (optVal && *optVal != static_cast<int>(effective)) {
         LOG_WARN("CLI override {} = {} is out of range, clamped to {} "
@@ -396,17 +380,14 @@ void warnIfClamped(const std::optional<float>& optVal, float effective, std::str
 } // anonymous namespace
 
 Result<void> Application::init(const AppOptions& opts) {
-    // T0130: --diagnostics is handled FIRST, before config is loaded and before
-    // any GUI, audio, network or credential-store object is constructed. The
-    // report is an explicit allowlist of build facts (Diagnostics.cpp), so no
-    // account, token, cookie, clip id, URL or user path can reach it, and the
-    // process never opens a network connection. It writes only to the path the
-    // user chose on the command line.
+    // T0130: --diagnostics runs FIRST, before config, GUI, audio, network or
+    // credential store exist. Diagnostics.cpp builds an explicit allowlist of
+    // build facts, so no account, token, clip id, URL or user path can reach it
+    // and no socket opens. It writes only to the path given on the command line.
     if (opts.diagnosticsPath) {
-        // Logger::init() has not run yet (it is below), and main.cpp prints any
-        // init() error to stderr, so return the Result on failure rather than
-        // logging. On success exit rather than falling through to exec(): the
-        // flag means "write the report and exit", not "also launch the GUI".
+        // Logger::init() has not run yet, and main.cpp prints init() errors, so
+        // return the Result instead of logging. Success exits: the flag means
+        // "write the report and exit", not "also launch the GUI".
         if (auto written = writeDiagnosticsReport(*opts.diagnosticsPath,
                                                   collectDiagnosticsReport());
             !written) {
@@ -438,10 +419,9 @@ Result<void> Application::init(const AppOptions& opts) {
         Logger::init("chadvis-projectm-qt", true);
     }
 
-    // Override default preset from command line. Optional, like every other
-    // override below: a plain bool cannot tell "flag absent" from "flag false",
-    // so the old if/else forced `false` on every launch that did not pass
-    // --default-preset, silently erasing a config that said `true` (T0205).
+    // Optional like every override below: a plain bool cannot tell "flag absent"
+    // from "flag false", and forcing `false` erased a config that said `true`
+    // (T0205).
     applyOverride(opts.useDefaultPreset, CONFIG.visualizerMut().useDefaultPreset,
                   "visualizer.useDefaultPreset");
 
@@ -452,9 +432,9 @@ Result<void> Application::init(const AppOptions& opts) {
         LOG_INFO("Debug lyrics enabled: {}", opts.testLyricsFile->string());
     }
 
-    // ─── Apply CLI overrides to config ────────────────────────────────────
-    // Audio overrides. T0209: re-run the parser's clamp so a flag meets the
-    // same bounds as the file.
+    // ─── Apply CLI overrides to config ──
+    // Audio overrides; re-run the parser's clamp so a flag meets the same bounds
+    // as the file (T0209).
     applyOverride(opts.audioDevice, CONFIG.audioMut().device, "audio.device");
     applyOverride(opts.audioBufferSize, CONFIG.audioMut().bufferSize, "audio.bufferSize");
     applyOverride(opts.audioSampleRate, CONFIG.audioMut().sampleRate, "audio.sampleRate");
@@ -468,39 +448,34 @@ Result<void> Application::init(const AppOptions& opts) {
     applyOverride(opts.visualizerHeight, CONFIG.visualizerMut().height, "visualizer.height");
     applyOverride(opts.visualizerShuffle, CONFIG.visualizerMut().shufflePresets,
                   "visualizer.shufflePresets");
-    // T0203: --preset was parsed but never consumed. It now feeds the existing
-    // visualizer.forcePreset key, which pm::Bridge honors at init via
-    // selectByName (useDefaultPreset still takes precedence there).
+    // --preset feeds visualizer.forcePreset, honored by pm::Bridge at init via
+    // selectByName (useDefaultPreset still wins there).
     applyOverride(opts.presetName, CONFIG.visualizerMut().forcePreset,
                   "visualizer.forcePreset");
-    // Overrides write raw values into CONFIG after ConfigParsers has already
-    // clamped the file-loaded values, so an out-of-range flag would sail past
-    // every bound the parser enforces: --visualizer-fps 0 skipped the
-    // `fps > 0` guard in VisualizerRenderer::initialize and silently kept the
-    // 60 default, i.e. the flag did nothing. Re-run the parser's own clamp
-    // helpers so a flag meets the same bounds as the file.
+    // Overrides write raw values after ConfigParsers clamped the file, so an
+    // out-of-range flag would sail past every bound: --visualizer-fps 0 skipped
+    // the `fps > 0` guard and silently kept 60. Re-run the same clamps.
     ConfigParsers::clampVisualizer(CONFIG.visualizerMut());
     warnIfClamped(opts.visualizerFps, CONFIG.visualizer().fps, "visualizer.fps");
     warnIfClamped(opts.visualizerWidth, CONFIG.visualizer().width, "visualizer.width");
     warnIfClamped(opts.visualizerHeight, CONFIG.visualizer().height, "visualizer.height");
 
-    // Recording overrides. Same rationale as the visualizer clamp above:
-    // --recording-crf writes past parseRecording's clamp(crf, 0, 51).
+    // Recording overrides: same clamp rationale (--recording-crf would write past
+    // parseRecording's clamp(crf, 0, 51)).
     applyOverride(opts.recordingCodec, CONFIG.recordingMut().video.codec, "recording.video.codec");
     applyOverride(opts.recordingCrf, CONFIG.recordingMut().video.crf, "recording.video.crf");
     applyOverride(opts.recordingPreset, CONFIG.recordingMut().video.preset, "recording.video.preset");
     ConfigParsers::clampVideoEncoder(CONFIG.recordingMut().video);
     warnIfClamped(opts.recordingCrf, CONFIG.recording().video.crf, "recording.video.crf");
-    // T0209: a --recording-codec/--recording-preset typo would otherwise sail
-    // past parseRecording's validation; warn here too.
+    // A --recording-codec/--recording-preset typo would otherwise skip
+    // parseRecording's validation; warn here too (T0209).
     ConfigParsers::validateRecording(CONFIG.recordingMut());
 
     // Suno overrides
     applyOverride(opts.sunoDownloadPath, CONFIG.sunoMut().downloadPath, "suno.downloadPath");
     applyOverride(opts.sunoAutoDownload, CONFIG.sunoMut().autoDownload, "suno.autoDownload");
 
-    // Karaoke overrides. T0209: re-run the parser's clamp so a flag meets
-    // the same bounds as the file.
+    // Karaoke overrides; same clamp rationale (T0209).
     applyOverride(opts.karaokeEnabled, CONFIG.karaokeMut().enabled, "karaoke.enabled");
     applyOverride(opts.karaokeFont, CONFIG.karaokeMut().fontFamily, "karaoke.fontFamily");
     applyOverride(opts.karaokeFontSize, CONFIG.karaokeMut().fontSize, "karaoke.fontSize");
@@ -511,21 +486,15 @@ Result<void> Application::init(const AppOptions& opts) {
 
     // UI overrides
     //
-    // T0192. --theme used to be applyOverride(opts.theme, CONFIG.ui().theme,
-    // "ui.theme"), which writes into the live Config and is therefore persisted
-    // by the next save. Harmless only while the flag did nothing; now that the
-    // engine consumes ui().theme it would overwrite the user's saved theme on
-    // every launch. So it goes to the session-only static instead, and the
-    // user's persisted theme is left alone unless Settings says otherwise.
-    // Empty (not "material") means no --theme was given, which is what lets the
-    // saved theme through. A CLI_STRING parse yields std::optional<std::string>
-    // so "absent" and "present" are distinguishable at all.
+    // --theme goes to the session-only static, never into CONFIG: a live write is
+    // persisted by the next save and would overwrite the user's saved choice on
+    // every launch (T0192). Empty means no flag, which is what lets the saved
+    // theme through; CLI_STRING gives std::optional<std::string> for that.
     qml_bridge::SettingsBridge::setSessionTheme(
         opts.theme ? QString::fromStdString(*opts.theme) : QString());
 
-    // T0208: print the effective config and exit. Placed after every CLI
-    // override above so the dump reflects exactly what the app would run
-    // with -- before any GUI, audio, or network object is created.
+    // Print the effective config and exit (T0208). After every override, before
+    // any GUI, audio or network object exists.
     if (opts.dumpConfig) {
         try {
             const toml::table tbl = ConfigParsers::serialize(
@@ -562,16 +531,14 @@ Result<void> Application::init(const AppOptions& opts) {
     LOG_DEBUG("Initializing audio engine...");
     audioEngine_ = std::make_unique<AudioEngine>();
     // Explicit rather than letting init() reach for the Config singleton: this is
-    // the only place the three --audio-* overrides have been folded into CONFIG,
-    // so passing it here is what makes them reach the output device at all.
+    // where the --audio-* overrides were folded into CONFIG.
     if (auto result = audioEngine_->init(CONFIG.audio()); !result) {
         LOG_ERROR("Audio engine init failed: {}", result.error().message);
         return result;
     }
 
-    // T0203: positional input files are loaded into the playlist at startup.
-    // They were collected by the parser and never consumed — the first help
-    // example (`chadvis-projectm-qt ~/Music/*.flac`) loaded nothing.
+    // Positional inputs load into the playlist at startup (T0203); they used to
+    // be parsed and dropped.
     if (!opts.inputFiles.empty()) {
         audioEngine_->playlist().addFiles(opts.inputFiles);
         LOG_INFO("Added {} input file(s) to the playlist", opts.inputFiles.size());
@@ -580,8 +547,7 @@ Result<void> Application::init(const AppOptions& opts) {
 
     LOG_DEBUG("Initializing video recorder...");
     videoRecorder_ = std::make_unique<VideoRecorder>();
-    // Feed the recorder from the engine's recording queue; without this the
-    // queue pointer stays null and recorded video is silently mute.
+    // Without this the recording queue pointer stays null and video is mute.
     videoRecorder_->setAudioQueue(&audioEngine_->audioQueue());
 
     LOG_DEBUG("Initializing rating manager...");
@@ -596,28 +562,20 @@ Result<void> Application::init(const AppOptions& opts) {
         // Create QML-specific managers
         LOG_DEBUG("Initializing preset manager for QML...");
         presetManager_ = std::make_unique<PresetManager>();
-        // Favourites/blacklist state must be loaded BEFORE the async scan
-        // launches: the worker snapshots the favourite name sets at request
-        // time, so a scan started without them would publish a generation
-        // that clobbers every favourite. This used to run inside pm::Bridge's
-        // init on a second, privately-owned manager.
+        // Load favourites/blacklist BEFORE the async scan: the worker snapshots
+        // the name sets at request time, so a scan started without them publishes
+        // a generation that clobbers every favourite.
         if (auto result = presetManager_->loadState(file::configDir() / "preset_state.txt");
             !result) {
             LOG_WARN("Failed to load preset state: {}", result.error().message);
         }
         if (auto presetDir = CONFIG.visualizer().presetPath; !presetDir.empty()) {
-            // Scanning a real preset library is thousands of stat() calls plus a
-            // parse per file, which is far too slow to run before the window even
-            // exists. scanAsync() walks the tree on the manager's scan worker and
-            // publishes the finished list back on a GUI thread.
-            //
-            // qapp_ (created above) is the publish context: it is a QObject that
-            // already lives in the main thread, and it outlives presetManager_ in
-            // ~Application(), so the worker's queued hand-off can never target a
-            // destroyed receiver. The result is delivered by a queued event, and
-            // init() never spins an event loop, so nothing is published until
-            // exec() starts — long after registerBridges() has attached
-            // PresetBridge and main.qml has read the (empty) list once.
+            // A real preset library is thousands of stat()s plus a parse each, far
+            // too slow before the window exists. scanAsync() walks it on the scan
+            // worker and publishes the list on a GUI thread.
+            // qapp_ is the publish context: it lives in the main thread and
+            // outlives presetManager_, so the queued hand-off cannot target a dead
+            // receiver. Nothing publishes until exec() starts spinning.
             presetManager_->setPublishContext(qapp_.get());
             presetManager_->scanFailed.connect([](const std::string& message) {
                 LOG_WARN("Failed to scan presets: {}", message);
@@ -631,18 +589,17 @@ Result<void> Application::init(const AppOptions& opts) {
         // Renderer owns the visualizer PCM consumer; wire it to the engine queue.
         visualizerWindow_->renderer().setAudioQueue(&audioEngine_->audioQueue());
 
-        // Composition root: this is the single frame hand-off into recording.
-        // The lambda only moves the frame into VideoRecorder's bounded queue;
-        // encoding and audio work stay owned by the recorder worker, so the
-        // render thread never performs codec work or waits for the encoder.
+        // The single frame hand-off into recording. The lambda only moves the
+        // frame into VideoRecorder's bounded queue; encoding stays on the recorder
+        // worker, so the render thread never does codec work or waits.
         QObject::connect(visualizerWindow_.get(), &VisualizerWindow::frameCaptured,
                          [recorder = videoRecorder_.get()](std::vector<u8> data, u32 width,
                                                            u32 height, i64 timestamp) {
                              recorder->submitVideoFrame(std::move(data), width, height, timestamp);
                          });
 
-        // The bridge needs the sibling visualizer to coordinate capture with
-        // the encoder; this is the same native window registered with QML.
+        // Same native window registered with QML; the bridge needs it to
+        // coordinate capture with the encoder.
         qml_bridge::RecordingBridge::setVisualizer(visualizerWindow_.get());
 
         LOG_DEBUG("Initializing lyrics sync for QML...");
@@ -652,9 +609,8 @@ Result<void> Application::init(const AppOptions& opts) {
         sunoController_ = std::make_unique<suno::SunoController>(audioEngine_.get(),
                                                                  lyricsSync_.get(), nullptr);
 
-        // T0203: --suno-id plays a Suno clip by ID. It resolves against the
-        // library/database, so an unknown ID warns instead of silently
-        // doing nothing (sync the library first).
+        // --suno-id resolves against the library/database, so an unknown id warns
+        // instead of doing nothing (sync the library first, T0203).
         if (opts.sunoId) {
             if (sunoController_->playClipById(*opts.sunoId)) {
                 LOG_INFO("--suno-id: playing clip '{}'", *opts.sunoId);
@@ -664,16 +620,15 @@ Result<void> Application::init(const AppOptions& opts) {
             }
         }
 
-        // Pin a non-native Quick Controls style BEFORE the engine exists. The
-        // macOS native style silently discards the custom `background` /
-        // `contentItem` on every control, so the themed Settings window and
-        // panels would not render as designed — and each one logs a warning.
+        // Pin a non-native Quick Controls style BEFORE the engine exists: the
+        // macOS native style discards custom `background`/`contentItem` on every
+        // control, so the themed panels would not render as designed.
         QQuickStyle::setStyle("Fusion");
 
         qmlEngine_ = std::make_unique<QQmlApplicationEngine>();
 
-        // Register all QML bridge singletons BEFORE loading main.qml;
-        // without this the QML side sees no AudioBridge/SettingsBridge/etc.
+        // Singletons must be registered BEFORE main.qml loads, or QML sees no
+        // AudioBridge/SettingsBridge/etc.
         qml_bridge::registerBridges(qmlEngine_.get(), audioEngine_.get(), visualizerWindow_.get(),
                                     videoRecorder_.get(), presetManager_.get(), lyricsSync_.get(),
                                     sunoController_.get());
@@ -699,11 +654,9 @@ Result<void> Application::init(const AppOptions& opts) {
                              }
                          });
 
-        // T0049: objectCreated above fires on failure too (with a null obj),
-        // so without this a missing singleton registration or any other load
-        // error surfaced as only the generic log line. objectCreationFailed
-        // reports the failing URL; the per-error detail is already emitted on
-        // QQmlEngine::warnings. A null root still returns the error below.
+        // objectCreated fires on failure too (null obj), so without this a load
+        // error surfaced as one generic line. objectCreationFailed names the URL;
+        // detail is on QQmlEngine::warnings. A null root returns an error below.
         QObject::connect(qmlEngine_.get(), &QQmlApplicationEngine::objectCreationFailed, this,
                          [](const QUrl& failedUrl) {
                              LOG_ERROR("QML load failed: {}", failedUrl.path().toStdString());
@@ -724,11 +677,10 @@ Result<void> Application::init(const AppOptions& opts) {
             window->show();
         }
 
-        // T0203: --record now starts recording in GUI mode. (--headless +
-        // --record is rejected at parse time: no window, no frames.) The
-        // RecordingBridge singleton exists by now — main.qml references it,
-        // so the load above constructed it — and setVisualizer wired the
-        // frame source. An empty outputPath keeps the bridge's default naming.
+        // --record starts recording in GUI mode (headless is rejected at parse
+        // time). The RecordingBridge singleton exists by now — main.qml references
+        // it — and setVisualizer wired the frame source. An empty outputPath keeps
+        // the bridge's default naming (T0203).
         if (opts.startRecording) {
             const QString outputPath = opts.outputFile
                 ? QString::fromStdString(opts.outputFile->string())
@@ -746,12 +698,10 @@ Result<void> Application::init(const AppOptions& opts) {
 
     // Connect quit signal
     connect(qapp_.get(), &QGuiApplication::aboutToQuit, this, &Application::aboutToQuit);
-    // Ratings live in a process-wide in-memory map from load() at init until
-    // here. aboutToQuit is the one UNIVERSAL exit hook — a QML window close
-    // and Qt.quit() end the loop without ever invoking Application::quit()
-    // (that slot only runs from the SIGINT/SIGTERM handlers), so persisting in
-    // quit() alone would still lose ratings on the most common exit path.
-    // aboutToQuit fires after every one of them, including quit()-driven ones.
+    // Ratings are in-memory from load() until here. aboutToQuit is the one
+    // UNIVERSAL exit hook: a window close and Qt.quit() never call
+    // Application::quit() (that runs from the signal handlers only), so
+    // persisting there would lose ratings on the most common exit path.
     connect(qapp_.get(), &QGuiApplication::aboutToQuit, this, []() {
         if (auto result = RatingManager::instance().save(); !result) {
             LOG_WARN("Failed to save preset ratings: {}", result.error().message);
@@ -786,17 +736,12 @@ void Application::drainQmlIncubation(QQmlApplicationEngine* engine) {
     }
     const int initial = ctrl->incubatingObjectCount();
     LOG_INFO("Draining {} pending QML incubating objects before shutdown", initial);
-    // T0451: production counterpart of T0180's test drain. If the app quit
-    // during the first event-loop turns, the engine would otherwise be
-    // destroyed with objects still being created (ListView/Repeater
-    // delegates, StackLayout children, Popup/Dialog content), which warns
-    // and under ASan aborted. Qt 6.12 readiness is incubatingObjectCount()
-    // == 0; there is no isReady(). The loop pumps the GUI event loop in
-    // bounded 50ms chunks. The 5s deadline is the defensive cap: T0180
-    // drained ~77 objects well under a second, so 5s leaves an order of
-    // magnitude headroom for a slow machine while guaranteeing a
-    // pathological incubator can never hang exit. On the cap, log and
-    // continue with the destruction.
+    // T0451: quitting during the first event-loop turns destroys the engine with
+    // objects still incubating (delegates, StackLayout children, Popups), which
+    // warns and aborted under ASan. Readiness is incubatingObjectCount() == 0
+    // (no isReady() in Qt 6.12); pump the loop in 50ms chunks with a 5s defensive
+    // cap — T0180 drained ~77 objects well under a second. On the cap, log and
+    // continue destroying.
     const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + 5000;
     while (ctrl->incubatingObjectCount() > 0) {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -809,9 +754,8 @@ void Application::drainQmlIncubation(QQmlApplicationEngine* engine) {
         QCoreApplication::processEvents(
             QEventLoop::ExcludeUserInputEvents,
             static_cast<int>(qMin<qint64>(50, deadline - now)));
-        // Pacing only: processEvents() returns at once when no event is
-        // pending, so without this the loop would spin at full CPU for the
-        // whole deadline. The count check is the exit condition, not a wait.
+        // Pacing only: processEvents() returns at once with nothing pending, so
+        // without this the loop spins at full CPU. The count check exits.
         if (ctrl->incubatingObjectCount() > 0) {
             QThread::msleep(1);
         }
@@ -824,11 +768,9 @@ void Application::drainQmlIncubation(QQmlApplicationEngine* engine) {
 void Application::aboutToQuit() {
     LOG_INFO("Shutting down...");
 
-    // T0451: drain first, engine still alive. aboutToQuit runs before
-    // ~Application() resets qmlEngine_ (which stays ahead of audioEngine_ per
-    // the member-order comment in Application.hpp), so draining here is the
-    // one place the engine exists to drain. Headless quits have no engine:
-    // drainQmlIncubation(null) is a no-op and nothing else changes.
+    // Drain first, while the engine is alive: aboutToQuit runs before
+    // ~Application() resets qmlEngine_ (which precedes audioEngine_ in member
+    // order, see Application.hpp). Headless has no engine; the drain is a no-op.
     drainQmlIncubation(qmlEngine_.get());
 
     // Stop both recording halves before finalizing the encoder.
@@ -860,9 +802,8 @@ void Application::aboutToQuit() {
 }
 
 void Application::quit() {
-    // The teardown is in aboutToQuit, which QCoreApplication emits on every
-    // loop exit. Calling it here as well would run it twice on the signal path
-    // and once on the window-close path -- the asymmetry T0206 was filed for.
+    // Teardown lives in aboutToQuit, which fires on every loop exit. Calling it
+    // here too would double-run it on the signal path (T0206).
     if (qapp_) {
         qapp_->quit();
     }
@@ -887,10 +828,9 @@ void Application::printHelp() {
               << " " << dim() << "chadvis-projectm-qt --help-topics # List help topics" << reset()
               << "\n\n";
 
-    // T0207: every option below is generated from CliArgs.inc via
-    // Cli::cliArgTable(). Adding a flag to the table is sufficient — no
-    // hand-written list to drift. Meta flags handled as special cases in
-    // parseArgsFrom (outside the table) are listed explicitly.
+    // Generated from CliArgs.inc via Cli::cliArgTable(); adding a flag there is
+    // sufficient. Meta flags handled as special cases in parseArgsFrom are listed
+    // explicitly (T0207).
     Cli::printOption("-h, --help [topic]", "Show this help or detailed topic help");
     Cli::printOption("--help-topics", "List available help topics");
     Cli::printOption("-v, --version", "Show version information");

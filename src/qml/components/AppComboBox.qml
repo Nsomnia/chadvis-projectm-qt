@@ -1,17 +1,6 @@
-/**
- * @file AppComboBox.qml
- * @brief Themed ComboBox chrome (raised background + caption display text)
- *
- * Matches the previously-inlined ComboBox styling in SettingsPanel and
- * RecordingPanel: surfaceRaised/radiusSmall background with Theme.border,
- * plus a vertical-center Text contentItem showing the display text.
- *
- * Per-instance overrides:
- * - contentFont: font of the display text (default Theme.fontCaption)
- * - contentLeftPadding: left inset of the display text (default 8)
- *
- * @version 1.0.0
- */
+// Themed ComboBox chrome: raised surface, small radius, caption display text.
+//
+// Overrides: contentFont (display text font) and contentLeftPadding (left inset).
 
 import QtQuick
 import QtQuick.Controls

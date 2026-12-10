@@ -15,23 +15,35 @@
 
 ## 🚀 What is this?
 
-ChadVis is a native **C++23 / Qt6 desktop frontend for [suno.com](https://suno.com)**. Suno publishes no supported API for this client, so ChadVis works from capture-derived evidence recorded under [`docs/suno_api/`](docs/suno_api/README.md) — an unofficial, `[T1]`/`[LEAD]`/`[VERIFY]`-labeled research corpus. Most of that surface is still unverified, so the client fails closed rather than guessing. On top of it sit local superpowers the web app can only dream of: a full **projectM v4** video workspace with Milkdrop preset support, word-synced **karaoke lyrics**, **FFmpeg recording**, and an offline SQLite library cache.
+ChadVis is a native **C++23 / Qt6 desktop frontend for [suno.com](https://suno.com)**.
+Suno publishes no supported API, so it works from capture-derived evidence in
+[`docs/suno_api/`](docs/suno_api/README.md) — an unofficial `[T1]`/`[LEAD]`/`[VERIFY]`
+research corpus — and fails closed where the evidence is missing. On top sit the
+superpowers the web app cannot have: a **projectM v4** video workspace with Milkdrop
+presets, word-synced **karaoke lyrics**, **FFmpeg recording**, and an offline SQLite
+library cache.
 
 | Feature | The Chad Way | The "Other" Way |
 | :--- | :--- | :--- |
 | **Language** | C++23 (Pure Power) | Legacy Garbage |
 | **Product** | Suno client shell, projectM second | Either one, never both |
 | **Visuals** | projectM v4 (Milkdrop) | Flat static album art |
-| **Lineage** | Ancestry graph over the whole library, server attribution and an infer-from-text heuristic kept visibly apart ([design](docs/integration/LINEAGE.md)) | One song page at a time, when the site feels like it |
-| **Recording** | FFmpeg software encode, HW paths in code but not enabled by the build | Recording your screen with a phone |
+| **Lineage** | Ancestry graph over the whole library, server attribution kept visibly apart from the infer-from-text heuristic ([design](docs/integration/LINEAGE.md)) | One song page at a time, when the site feels like it |
+| **Recording** | FFmpeg software encode; hardware paths exist in code but are not enabled by the build | Recording your screen with a phone |
 | **AI Integration** | Capture-based, fail-closed, unofficial | Guessing endpoints and hoping |
 | **Flex Factor** | High (Arch BTW) | Non-existent KK&D n00bz |
 
-> **On that recording row, precisely:** the encoder is real and the build links exactly `libavcodec`, `libavformat`, `libavutil`, `libswscale`, and `libswresample` (`cmake/Dependencies.cmake:123`) — no hardware-acceleration *component*, and no `-hwaccel` configure option anywhere in `cmake/`, `CMakeLists.txt`, or `build.sh`. Hardware paths *are* in the source: `src/recorder/EncoderSettings.hpp:70-76` carries the `NVENC`/`VAAPI`/`QuickSync`/`AMF` enum, the panel offers `h264_nvenc` and `hevc_nvenc`, and `src/recorder/VideoRecorderFFmpeg.cpp:553-640` opens a real device (`av_hwdevice_ctx_create`) and real HW frames. But that path is **runtime-optional and inherited from your FFmpeg build**, not something this project enables: the encoder is resolved by name through `avcodec_find_encoder_by_name` (`src/recorder/VideoRecorderFFmpeg.cpp:333`), so it works only where the installed FFmpeg was compiled with that encoder, and there is no in-tree evidence it has ever run. Defaults are software H.264 with no HW device (`src/recorder/EncoderSettings.hpp:79,92`). Read "HW" as *not enabled by ChadVis*, not as *absent from the codebase*.
+> **On that recording row:** the build links `libavcodec`, `libavformat`, `libavutil`,
+> `libswscale` and `libswresample` with no hardware-acceleration component
+> (`cmake/Dependencies.cmake:123`). The `NVENC`/`VAAPI`/`QuickSync`/`AMF` enum and the
+> `av_hwdevice_ctx_create` path do exist (`src/recorder/EncoderSettings.hpp:70-76`,
+> `src/recorder/VideoRecorderFFmpeg.cpp:553-640`), but the encoder is resolved by name
+> through `avcodec_find_encoder_by_name`, so it works only where the installed FFmpeg
+> was built with it, and the default is software H.264
+> (`src/recorder/EncoderSettings.hpp:79,92`). Read "HW" as *not enabled by ChadVis*,
+> not as *absent*.
 
 ## 🛠️ Quick Start
-
-We build from source because we respect our hardware. Full prerequisites and platform notes live in the **[Installation Guide](docs/user/INSTALL.md)**; the short version:
 
 ```bash
 git clone https://github.com/Nsomnia/chadvis-projectm-qt.git
@@ -39,24 +51,32 @@ cd chadvis-projectm-qt
 ./build.sh
 ```
 
-`./build.sh` performs an incremental build and preserves the existing CMake configuration. Use `./build.sh --rebuild` only when a clean rebuild is required; `./build.sh --help` shows the compact option list. The executable lands at `build/chadvis-projectm-qt.app/Contents/MacOS/chadvis-projectm-qt` on macOS (`build/chadvis-projectm-qt` elsewhere, because the macOS target is a real `MACOSX_BUNDLE`); the test suites are registered in `build/tests`, so run `ctest --test-dir build/tests --output-on-failure` — pointing ctest at `build/` discovers zero tests and still exits zero.
+Prerequisites and platform notes: **[Installation](docs/user/INSTALL.md)**.
+`./build.sh` is incremental and keeps the existing CMake configuration; `--rebuild`
+is for a clean tree, `./build.sh --help` lists the rest. The binary lands at
+`build/chadvis-projectm-qt.app/Contents/MacOS/chadvis-projectm-qt` on macOS (a real
+`MACOSX_BUNDLE`), `build/chadvis-projectm-qt` elsewhere. Tests are registered in
+`build/tests`; run `ctest --test-dir build/tests --output-on-failure` — pointing
+ctest at `build/` finds zero tests and still exits 0.
 
 ## 📖 Documentation
 
-Start at the hub: **[docs/README.md](docs/README.md)**. If you only read one page, read that one.
+Start at the hub: **[docs/README.md](docs/README.md)**.
 
 | Section | Start Here | Contents |
 | :--- | :--- | :--- |
-| **User** | [docs/user/INSTALL.md](docs/user/INSTALL.md) | Install/build notes, [config reference](docs/user/CONFIG.md), [usage & hotkeys](docs/user/USAGE.md) |
-| **Dev** | [docs/dev/ARCHITECTURE.md](docs/dev/ARCHITECTURE.md) | Process ownership, QML shell, bridges, [contributing](docs/dev/CONTRIBUTING.md), [testing](docs/dev/TESTING.md) |
-| **API** | [docs/suno_api/README.md](docs/suno_api/README.md) | Unofficial capture-based research: [endpoint inventory](docs/suno_api/ENDPOINT-INVENTORY.md), [OAuth gate](docs/suno_api/OAUTH_REDIRECT_ANALYSIS.md), [provenance](docs/suno_api/raw/README.md). Most of it is `[LEAD]`/unverified; generation, B-Side, and billing routes are disabled or runtime-gated |
-| **Integration** | [docs/integration/SUNO.md](docs/integration/SUNO.md) | [Suno integration](docs/integration/SUNO.md), [projectM v4 bridge internals](docs/integration/PROJECTM.md) |
+| **User** | [docs/user/INSTALL.md](docs/user/INSTALL.md) | Install/build, [configuration](docs/user/CONFIG.md), [usage & hotkeys](docs/user/USAGE.md) |
+| **Dev** | [docs/dev/ARCHITECTURE.md](docs/dev/ARCHITECTURE.md) | Process ownership, QML shell, bridges, [invariants](docs/dev/INVARIANTS.md), [testing](docs/dev/TESTING.md) |
+| **API** | [docs/suno_api/README.md](docs/suno_api/README.md) | Capture-based research: [endpoint inventory](docs/suno_api/ENDPOINT-INVENTORY.md), [OAuth gate](docs/suno_api/OAUTH_REDIRECT_ANALYSIS.md), [provenance](docs/suno_api/raw/README.md). Mostly `[LEAD]`/unverified; generation, B-Side and billing routes stay gated |
+| **Integration** | [docs/integration/SUNO.md](docs/integration/SUNO.md) | [Suno integration](docs/integration/SUNO.md), [projectM v4 internals](docs/integration/PROJECTM.md), [lineage](docs/integration/LINEAGE.md) |
 | **Lore** | [docs/lore/MANIFESTO.md](docs/lore/MANIFESTO.md) | The manifesto, [project history](docs/lore/HISTORY.md), dev banter |
 | **Changelog** | [CHANGELOG.md](CHANGELOG.md) | What's new, what's still broken, [pre-pivot history](docs/CHANGELOG_LEGACY.md) |
 
 ## 🤝 Contributing
 
-Think you're a 10x developer? Prove it. Read [docs/dev/CONTRIBUTING.md](docs/dev/CONTRIBUTING.md), send a PR, and make sure your code is as clean as a freshly formatted NVMe drive. No exceptions, only `vc::Result<T>`.
+Read [docs/dev/CONTRIBUTING.md](docs/dev/CONTRIBUTING.md) and [AGENTS.md](AGENTS.md)
+(agents: start there, then `./scripts/task.sh next`). Send a PR and keep it as clean
+as a freshly formatted NVMe drive. No exceptions, only `vc::Result<T>`.
 
 ## 📜 License
 

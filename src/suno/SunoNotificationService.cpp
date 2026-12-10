@@ -46,12 +46,10 @@ QJsonObject firstProfile(const QJsonObject& object) {
     return profile.isObject() ? profile.toObject() : QJsonObject{};
 }
 
-/// v3's human-readable sentence is an array of rich-text segments:
-/// `text[] = {text, bold, action?}`. The client renders one caption, so the
-/// segments are concatenated in order. Whitespace is NOT inserted: the server
-/// sends the spaces inside the segments, and inventing separators would double
-/// them ("Ada  followed you"). Returns empty when the field is absent or not an
-/// array, which is what v2 does.
+/// v3's sentence is rich-text segments: `text[] = {text, bold, action?}`. One
+/// caption, so concatenate in order with NO inserted whitespace (the segments carry
+/// their spaces; separators would double them). Empty when absent or not an array,
+/// which is what v2 does.
 QString notificationText(const QJsonValue& value) {
     if (!value.isArray()) {
         return {};
@@ -65,10 +63,9 @@ QString notificationText(const QJsonValue& value) {
     return text;
 }
 
-/// v3's author picture: `avatars[0].image_url`. Only the first entry is the
-/// author; later entries are other users on the notification. Empty when
-/// `avatars` is absent, not an array, empty, or its first entry is not an
-/// object with an `image_url` -- v2 entries have no avatar source at all.
+/// v3's author picture: `avatars[0].image_url`. Later entries are other users on the
+/// notification. Empty when absent, not an array, empty, or the first entry has no
+/// `image_url`; v2 has no avatar source.
 QString firstAvatarImageUrl(const QJsonObject& object) {
     const QJsonValue avatars = object.value(QStringLiteral("avatars"));
     if (!avatars.isArray() || avatars.toArray().isEmpty()) {
@@ -327,17 +324,13 @@ void SunoNotificationService::handleRefreshReply(QNetworkReply* reply, ReplyKind
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QString error = requestError(reply, QStringLiteral("Notification request failed"));
 
-    // Body first, transport error second, and the order is load-bearing. SunoClient
-    // arms every reply it issues with a readyRead-driven BodyReader, so a body past
-    // the studio-API cap was already aborted mid-transfer: reply->error() is
-    // OperationCanceledError and errorString() says only "Operation canceled". The
-    // sticky refusal names the limit, and it only survives if we ask for the body
-    // before discarding it.
+    // Body first, transport error second, and the order is load-bearing: SunoClient
+    // arms every reply with a readyRead-driven BodyReader, so an oversized body was
+    // already aborted and reply->error() says only "Operation canceled". The sticky
+    // refusal names the limit and survives only if the body is read before discarding.
     //
-    // readTrackedBody() is also the only path that still has the bytes -- this
-    // reply has been pumped, so readAll() would hand back an empty QByteArray that
-    // is indistinguishable from a server that sent nothing, and would surface as
-    // "Notification response returned invalid JSON".
+    // readTrackedBody() is also the only path that still has the bytes: readAll() here
+    // returns an empty QByteArray, indistinguishable from an empty server reply.
     if (!client_) {
         reply->deleteLater();
         failRefresh(QStringLiteral("Notifications has no SunoClient to read the response with"),
@@ -369,10 +362,9 @@ void SunoNotificationService::handleRefreshReply(QNetworkReply* reply, ReplyKind
         return;
     }
 
-// Each half is applied the moment it arrives. The old shape paired them and
-    // required BOTH to succeed, so a 404 on the decorative badge counter threw
-    // away a perfectly good notification list (T0067) -- and the badge is the
-    // fragile one: it is a counter, not a document.
+// Each half applies the moment it arrives. Pairing them and requiring both to
+    // succeed made a 404 on the decorative badge counter discard a good list (T0067),
+    // and the badge is the fragile one: a counter, not a document.
     if (kind == ReplyKind::List) {
         auto parsed = parseResponse(document.object());
         if (!parsed) {
@@ -478,12 +470,10 @@ void SunoNotificationService::handleMarkReadReply(QNetworkReply* reply, quint64 
         return;
     }
 
-    // A 2xx is accepted without parsing: 204 No Content is a legitimate
-    // success for this mutation, and the shape of any 2xx body is unverified
-    // per the endpoint inventory. Requiring a JSON object here reported the
-    // server's accepted mark-all-read back to the user as a failure and
-    // left every notification unread. SunoLibraryMutations::handleReply
-    // treats a 2xx the same way — parse nothing.
+    // A 2xx is accepted without parsing: 204 No Content is a legitimate success for
+    // this mutation and any 2xx body shape is unverified. Requiring JSON reported the
+    // accepted mark-all-read as a failure and left every notification unread
+    // (SunoLibraryMutations::handleReply treats 2xx the same way).
     markLoading_ = false;
     setLoading(refreshLoading_ || clearLoading_);
     for (auto& notification : notifications_) {
@@ -568,10 +558,8 @@ void SunoNotificationService::handleClearBadgeReply(QNetworkReply* reply, quint6
         return;
     }
 
-    // A 2xx is accepted without parsing: the capture is an empty 204, and
-    // the shape of any 2xx body is unverified. Like mark-all-read, this
-    // zeroes the counter but does NOT mark notifications read: clearing
-    // the badge and marking read are distinct v2 verbs.
+    // A 2xx is accepted without parsing: the capture is an empty 204. Clearing the
+    // badge does NOT mark notifications read - distinct v2 verbs.
     clearLoading_ = false;
     setLoading(refreshLoading_ || markLoading_);
     if (unreadCount_ != 0) {
@@ -611,11 +599,10 @@ void SunoNotificationService::failRefresh(const QString& message,
                                           const NotificationOutcome outcome,
                                           const int httpStatus)
 {
-    // One half failing must not cancel the other. This used to bump the
-    // generation, which invalidated the sibling reply still in flight, and then
-    // clear both pending slots -- so a badge 404 discarded the list that had
-    // already arrived, and a list failure did the same to a good count (T0067).
-    // Loading ends when the outstanding replies are done, not when one errors.
+    // One half failing must not cancel the other. Bumping the generation here used to
+    // invalidate the sibling reply in flight and clear both slots, so a badge 404
+    // discarded a list that had already arrived (T0067). Loading ends when the
+    // outstanding replies finish, not when one errors.
     // The settled result ends with the last failure, mirroring error().
     refreshHasFailure_ = true;
     refreshFailureOutcome_ = outcome;

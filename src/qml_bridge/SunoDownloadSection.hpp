@@ -15,20 +15,13 @@ class SunoDownloader;
 
 namespace qml_bridge {
 
-/// The download-and-play surface: the borrow of the one downloader, the
-/// per-clip status, the save-vs-play latch and the batch refusal accounting.
-///
-/// It exists so `SunoBridge` keeps one job per feature. `vc::suno::SunoDownloader`
-/// still owns every request and every byte written to disk, so there is still
-/// exactly one owner of the transfer.
-///
-/// What this layer adds and nothing else:
-///   * the borrow of the downloader, re-resolved when the controller changes;
-///   * the latch that keeps a save-only batch from being reported as playback;
-///   * the sentences the user reads while a transfer runs.
-///
-/// The clip title is asked of the bridge through a provider callback: the
-/// library cache is the bridge's, and this class must not keep a second copy.
+/// The download-and-play surface: the downloader borrow, per-clip status, the
+/// save-vs-play latch and batch refusal accounting. `SunoDownloader` still owns
+/// every request and byte, so the transfer keeps exactly one owner.
+/// This layer adds only: the borrow (re-resolved when the controller changes), the
+/// latch that keeps a save-only batch out of playback reporting, and the sentences
+/// the user reads. Clip titles come through a provider callback — the library cache
+/// belongs to the bridge, and this class must not keep a second copy.
 class SunoDownloadSection : public QObject {
     Q_OBJECT
 
@@ -36,13 +29,11 @@ public:
     explicit SunoDownloadSection(QObject* parent = nullptr);
     ~SunoDownloadSection() override;
 
-    /// Points the section at a controller and re-resolves the downloader. The
-    /// old controller is left first, so a swap cannot leave a borrow pointing
-    /// at a destroyed controller.
+    /// Point at a controller and re-resolve the downloader. Leave the old one
+    /// first, so no borrow points at a destroyed controller.
     void attach(vc::suno::SunoController* controller);
 
-    /// Drops the borrow and the latches. Nothing here may outlive the
-    /// controller it was resolved from.
+    /// Drop the borrow and latches: nothing may outlive the source controller.
     void detach();
 
     /// The bridge answers with the clip's title. Without it the status
@@ -52,9 +43,8 @@ public:
     QString status() const;
     QString activeClipId() const;
 
-    /// Requests playback. The controller owns the transport; this class owns
-    /// the bookkeeping that says whether a finished transfer was a play or a
-    /// save.
+    /// Request playback. The controller owns the transport; this owns the
+    /// bookkeeping of play vs save.
     void playClip(const QString& clipId);
 
     /// Save-only by construction: nothing in this path can enqueue, jump, or
@@ -84,10 +74,9 @@ private:
     std::function<QString(const QString&)> titleProvider_;
     QString status_;
     QString activeClipId_;
-    /// The clip whose download was requested as "save and play". Kept apart
-    /// from `activeClipId_`, which is the single status slot and is latched by
-    /// any download event: only an explicit play request may suppress other
-    /// clips' events or be reported as "now playing".
+    /// The clip requested as "save and play", kept apart from `activeClipId_`
+    /// (the single status slot, latched by any download event): only an explicit
+    /// play request may suppress other events or report "now playing".
     QString playRequestClipId_;
 };
 

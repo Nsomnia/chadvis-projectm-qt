@@ -1,10 +1,7 @@
 /**
  * @file ConfigData.hpp
- * @brief Configuration data structures.
- *
- * This file defines the POD (Plain Old Data) structs used to hold configuration
- * values. It is separated from the logic classes to keep headers lean and
- * avoid circular dependencies.
+ * @brief POD config structs, kept separate from the logic classes so headers stay
+ * lean and nothing goes circular.
  */
 
 #pragma once
@@ -43,23 +40,16 @@ struct OverlayElementConfig {
     bool visible{true};
 };
 
-// The [overlay] section: a master switch plus its ordered element list.
-//
-// `enabled` used to be written as a hardcoded literal `true` and never parsed,
-// so it could not be false and did not round-trip. It is a real config value
-// now, but note that no consumer reads it yet: OverlayBridge keeps its own
-// JSON store and the visualizer renders overlay elements from its own sources.
-// See TODO.md before assuming a `false` here hides anything on screen.
+// The [overlay] section: master switch plus ordered element list.
+// `enabled` is parsed and round-trips, but no consumer reads it yet (OverlayBridge
+// keeps its own JSON store), so `false` does not hide anything on screen.
 struct OverlayConfig {
     bool enabled{true};
     std::vector<OverlayElementConfig> elements;
 };
 
-// Video encoding settings
-//
-// These describe the OUTPUT file. Nothing here describes the input: a recording
-// has no input file, only a stream of PCM arriving on AudioQueue, and the
-// encoder converts that into exactly what is written below.
+// Video encoding settings: the OUTPUT file. A recording has no input file, only a
+// PCM stream on AudioQueue that the encoder converts into what is written here.
 struct VideoEncoderConfig {
     std::string codec{"libx264"};
     u32 crf{18};
@@ -78,26 +68,16 @@ struct VideoEncoderConfig {
     // Keyframe interval. 0 = let the encoder choose (VideoRecorderFFmpeg.cpp
     // substitutes fps * 2). Written to `[recording.video] gop_size`.
     u32 gopSize{0};
-    // B-frames allowed in the output. 0 disables them, which is also what every
-    // test fixture in the tree sets -- see the measured note at
-    // VideoRecorderFFmpeg.cpp:460 that both codecs this project uses report
-    // has_b_frames == 0 regardless. Written to `[recording.video] b_frames`.
+    // 0 disables B-frames, which is what every test fixture sets and what both
+    // codecs report (has_b_frames == 0) anyway. `[recording.video] b_frames`.
     u32 bFrames{0};
 };
 
-// Audio encoding settings
-//
-// `sampleRate` and `channels` are the ENCODER'S OUTPUT spec, not the source
-// file's. This was ambiguous here -- there was no comment at all, and a reader
-// could reasonably take them for "what the input carries". Three call sites
-// settle it:
-//   - EncoderSettings::fromConfig() copies them into AudioSettings, and
-//   - VideoRecorderFFmpeg::initAudioStream() sets
-//     `audioCodecCtx_->sample_rate` from it, i.e. it is what the codec is
-//     *opened* at, and
-//   - the same value is passed to swr_alloc_set_opts2 as the resampler's OUT
-//     rate.
-// So 48000 here means "write a 48 kHz track", whatever the source was.
+// Audio encoding settings.
+// `sampleRate` and `channels` are the ENCODER'S OUTPUT spec, not the source's:
+// EncoderSettings::fromConfig copies them, VideoRecorderFFmpeg::initAudioStream
+// sets `audioCodecCtx_->sample_rate`, and swr_alloc_set_opts2 takes the same value
+// as the resampler OUT rate. 48000 means "write a 48 kHz track", whatever came in.
 struct AudioEncoderConfig {
     std::string codec{"aac"};
     u32 bitrate{320};
@@ -109,9 +89,8 @@ struct AudioEncoderConfig {
     // which is a different table describing the playback device
     // (AudioConfig::sampleRate) -- see parseAudio.
     u32 sampleRate{48000};
-    // Written to `[recording.audio] channels`. Capped at 2 in practice: an
-    // AudioFrame is stereo-only (AudioQueue.hpp:31), so a wider sink could not
-    // reach a consumer intact.
+    // `[recording.audio] channels`. Capped at 2: AudioFrame is stereo-only, so a
+    // wider sink could not reach a consumer intact.
     u32 channels{2};
 };
 
@@ -125,19 +104,11 @@ struct RecordingConfig {
     fs::path outputDirectory;
     std::string defaultFilename{"chadvis-projectm-qt_{date}_{time}"};
     std::string container{"mp4"};
-    // Written to `[recording] quantum_frames`. Frames one render job gets per
-    // interleave turn. 8 matches `kDefaultQuantumFrames` in
-    // src/recorder/RenderExecutor.hpp (~250 ms at the measured 31.4 ms/frame,
-    // which is what bounds cancel latency), and 1 is the live-visualizer value.
-    //
-    // The literal is deliberately duplicated rather than including the recorder
-    // header from core: ConfigData is a leaf, and one number in two places is a
-    // smaller cost than inverting the layering. If the executor default moves,
-    // move this with it -- `TestConfigLoader` pins the two together.
-    //
-    // Parsed, round-tripped and clamped today; nothing reads it yet. Injecting
-    // it into RenderExecutor::Config at construction is T0402(b), blocked on
-    // T0397 because the only route to it is the global Config singleton.
+    // `[recording] quantum_frames`: frames one render job gets per interleave turn.
+    // 8 matches `kDefaultQuantumFrames` (~250 ms at 31.4 ms/frame, which bounds
+    // cancel latency); 1 is the live value. Duplicating the literal rather than
+    // including the recorder header keeps ConfigData a leaf — `TestConfigLoader`
+    // pins the two. Nothing reads it yet; wiring it is T0402(b), blocked on T0397.
     u32 quantumFrames{8};
     VideoEncoderConfig video;
     AudioEncoderConfig audio;
@@ -171,12 +142,9 @@ struct AudioConfig {
 
 // UI configuration
 struct UIConfig {
-    // T0190. This used to default to "dark", a value that was stored, printed in
-    // --help, and read by nothing. The theme engine now consumes it. "material"
-    // is the default for a *fresh* install; an existing config still says "dark",
-    // which Theme.qml maps to chadvis-dark, so no existing user sees their
-    // appearance change on upgrade. Changing this default does NOT migrate
-    // anyone, and must not.
+    // "material" for a fresh install (T0190); an existing config still says
+    // "dark", which Theme.qml maps to chadvis-dark, so upgrades look unchanged.
+    // Changing this default must NOT migrate anyone.
     std::string theme{"material"};
     bool showPlaylist{true};
     bool showPresets{true};
@@ -209,12 +177,9 @@ enum class SunoDownloadFormat {
 struct SunoConfig {
     // Non-secret install identity sent as the Device-Id header (plain UUID).
     std::string deviceId;
-    // Legacy Clerk credentials, PARSE-ONLY. ConfigParsers reads them from a
-    // table that the serializer never expands, so there is no code path that can
-    // write them out; they exist only so SunoClient's one-time startup
-    // migration can move them into CredentialStore. Because serialize rebuilds
-    // the whole file, the first save after an upgrade deletes them from
-    // config.toml -- deliberately, and with a warning logged at parse time.
+    // Legacy Clerk credentials, PARSE-ONLY (the serializer never expands their
+    // table, so nothing can write them out). SunoClient migrates them into
+    // CredentialStore once; the next save drops them, with a warning at parse.
     std::string token;
     std::string cookie;
     fs::path downloadPath;

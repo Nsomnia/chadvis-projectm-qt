@@ -1,1 +1,1 @@
-.kilo/rules/rtk-rules.md
+../../.kilo/rules/rtk-rules.md

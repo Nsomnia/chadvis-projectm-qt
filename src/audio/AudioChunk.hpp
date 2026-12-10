@@ -1,13 +1,7 @@
 #pragma once
-/**
- * @file AudioChunk.hpp
- * @file Purpose: lightweight non-owning view over interleaved PCM audio
- *                threaded through AudioQueue producers/consumers.
- *                Does NOT own sample storage and does NOT enter lock-free queue
- *                internals (queues still store AudioFrame values).
- *
- * @version 1.0.0 - 2026-08-25
- */
+// AudioChunk.hpp - lightweight non-owning view over interleaved PCM, threaded through
+// AudioQueue producers and consumers. Owns no sample storage and never enters lock-free
+// queue internals (the queues still store AudioFrame values).
 
 #include <span>
 #include "util/Types.hpp"

@@ -1,50 +1,24 @@
-// CredentialStoreSecretService.cpp - freedesktop Secret Service backend for Linux.
+// CredentialStoreSecretService.cpp - freedesktop Secret Service backend (Linux).
 //
-// Sibling of the macOS KeychainBackend and the Win32 Credential Manager
-// backend. Same interface, same contract: upsert on store, "absent" distinct
+// Sibling of the macOS and Win32 backends: upsert on store, "absent" distinct
 // from "broken" on load, removing an absent key is not an error, never log the
 // secret.
 //
-// WHY RAW D-Bus AND NOT libsecret
-// -------------------------------
-// libsecret-1 is the obvious choice and was rejected on three grounds:
+// Raw D-Bus rather than libsecret, because libsecret is a glib library whose
+// secret_service_sync() spins a GMainContext — two event loops to pump in
+// lockstep or deadlock, and every caller is already on the
+// CredentialStoreWorker thread. It also adds a hard glib/gio link dependency to a
+// project a stripped distro must still be able to build. The used surface is
+// small and specified (OpenSession, CreateItem, SearchItems, GetSecret, Delete).
+// libsecret would only win for non-Secret-Service backends (KWallet quirks, TPM).
 //
-//  1. It is a glib library. This is a Qt application whose entire event loop,
-//     signal delivery and object lifetime model is Qt's. libsecret's
-//     secret_service_sync() spins a GMainContext, and two event loops have to
-//     be pumped in lockstep or a synchronous call deadlocks. Every caller of
-//     this class is already on the CredentialStoreWorker thread
-//     (SunoClient.cpp runCredentialStoreRequest), so the alternative is a second
-//     event loop to own for one round trip.
-//  2. It adds a hard link dependency (libsecret-1 + glib + gio) to a project
-//     that links Qt, FFmpeg, taglib and projectM. Per AGENTS.md a stripped
-//     distro must degrade, not fail to build - and the freedesktop wire protocol
-//     is the stable contract anyway.
-//  3. The API used here is small and fully specified: OpenSession, CreateItem,
-//     SearchItems, GetSecret, Delete. That is about a page of inspectable code
-//     rather than an abstraction hidden behind GObject introspection.
+// Headless box: nothing is written. The probe is all-false, the verdict is
+// NoSessionBus and the store refuses with a message naming it — never a
+// plaintext fallback.
 //
-// libsecret becomes the better answer only if this must talk to something that
-// is not a Secret Service (a KWallet quirk, a TPM), because its collection and
-// prompting logic is genuinely broad. It is not the better answer for "put one
-// string in the OS store and get it back".
-//
-// WHAT HAPPENS ON A HEADLESS BOX
-// -----------------------------
-// Nothing is written anywhere. The probe returns an all-false
-// SecretServiceProbe, classifySecretService() turns that into
-// SecretServiceVerdict::NoSessionBus, and decideBackend() selects
-// BackendChoice::Unavailable / UnavailableReason::NoSessionBus. The store then
-// refuses every operation with a message naming the condition. There is no
-// plaintext fallback - that silence is the bug these backends exist to remove.
-//
-// Compiled only when CHADVIS_HAS_SECRET_SERVICE is defined; inert otherwise, so
-// the translation unit can be listed unconditionally in cmake/Sources.cmake.
-//
-// NOT COMPILED OR EXECUTED on the machine that wrote it (macOS: no D-Bus session
-// bus, no Secret Service, no Linux). The wire-format choices are from the
-// freedesktop specification. See the report for what that does and does not
-// verify.
+// Compiled only with CHADVIS_HAS_SECRET_SERVICE; inert otherwise so the TU can be
+// listed unconditionally. NOT COMPILED OR EXECUTED where it was written (macOS):
+// the wire format follows the freedesktop specification, reviewed not measured.
 
 #include "CredentialStore.hpp"
 
@@ -67,13 +41,9 @@
 namespace vc::suno::auth {
 namespace {
 
-// ---------------------------------------------------------------------------
-// Protocol constants (freedesktop Secret Service specification).
-//
-// Pinned as constants because they ARE the protocol: a typo in one is a runtime
-// failure on a machine that cannot be tested from here, and a grep for the
-// literal is how a future reader audits the wire format.
-// ---------------------------------------------------------------------------
+// ── Protocol constants (freedesktop Secret Service specification) ──
+// Pinned because they ARE the protocol: a typo is a runtime failure on a machine
+// that cannot be tested from here.
 
 constexpr auto kSecretServiceName = "org.freedesktop.secrets";
 constexpr auto kSecretServicePath = "/org/freedesktop/secrets";
@@ -92,16 +62,11 @@ constexpr auto kAttrDescription = "org.freedesktop.Secret.Item.Description";
 constexpr auto kContentType = "text/plain; charset=utf8";
 
 /// "plain" means no session encryption: the secret crosses the bus as exactly
-/// the bytes encodeSecret() produced. That is the right choice, not a shortcut:
-///
-///  - The bus is a *session* bus, reachable only by processes in the user's own
-///    session. The payload is protected at rest by the keyring's own encryption
-///    (login keyring, KWallet, KeePassXC), which is the property we want.
-///    A second layer over a session bus defends against nothing that is not
-///    already defended.
-///  - "dh" requires a crypto backend plus a key exchange to be implemented and
-///    audited here, to protect a string a co-process on the same bus can
-///    already observe by other means.
+/// the bytes encodeSecret() produced. Correct, not a shortcut — the session bus
+/// is reachable only by the user's own processes, and the payload is protected at
+/// rest by the keyring's own encryption. "dh" would need a crypto backend and key
+/// exchange audited here to protect a string a co-process on that bus can already
+/// observe.
 constexpr auto kPlainAlgorithm = "plain";
 
 /// D-Bus round-trip budget. This runs on a worker thread during startup, so the
@@ -171,12 +136,10 @@ QDBusArgument secretStructure(const QString& sessionPath, const QByteArray& valu
 /// Delete over the session bus.
 class SecretServiceBackend final : public CredentialStore::ISecretBackend {
 public:
-    /// Named constructor: the ctor stays private so only this factory can
-    /// build one. NOTE: std::make_unique cannot be used here -- the
-    /// constructor call inside make_unique is evaluated in std's template
-    /// context, which has no access to this private ctor, even though
-    /// create() itself is a member. The explicit new below is evaluated in
-    /// this member function's context, so access is allowed.
+    /// Private ctor behind a named factory. std::make_unique cannot be used: its
+    /// constructor call is evaluated in std's template context, with no access to
+    /// the private ctor. The explicit new here is evaluated in this member's
+    /// context, so access is allowed.
     static std::unique_ptr<SecretServiceBackend> create(QDBusConnection bus) {
         return std::unique_ptr<SecretServiceBackend>(new SecretServiceBackend(std::move(bus)));
     }
@@ -207,11 +170,10 @@ public:
         QDBusMessage msg =
                 serviceCall(collection, kCollectionInterface, QStringLiteral("CreateItem"));
         msg << properties;
-        // The Secret structure is marshalled by hand: QtDBus has no C++ type for
-        // a D-Bus tuple, so it is built into a QDBusArgument and handed over in
-        // a QVariant - which is the only overload QDBusMessage::operator<< takes.
-        // Wrapping it as a plain QByteArray would send the *bytes* rather than the
-        // struct, and the service would reject the call.
+        // Marshalled by hand: QtDBus has no C++ type for a D-Bus tuple, so it is
+        // built into a QDBusArgument inside a QVariant — the only overload
+        // QDBusMessage::operator<< takes. A plain QByteArray would send bytes, not
+        // the struct, and the service would reject the call.
         msg << QVariant::fromValue(secretStructure(session.value(), encoded.value()));
         // replace = true makes this an upsert in ONE call, like CredWriteW. The
         // macOS backend needs update-then-add because SecItemAdd rejects an
@@ -357,19 +319,12 @@ private:
         return qdbus_cast<QDBusObjectPath>(reply.arguments().first()).path();
     }
 
-    /// OpenSession("plain"). The spec expects the client to own the returned
-    /// session path so the service can call back on it (Prompt, Close). We
-    /// deliberately do NOT export it:
-    ///
-    ///  - The only callback that matters is Prompt, and we never run a prompt
-    ///    (see the store() comment), so there is nothing to receive.
-    ///  - Exporting would mean giving this non-QObject class a QObject stand-in
-    ///    purely so a callback that cannot happen lands somewhere harmless.
-    ///
-    /// The cost is that a service which calls Prompt anyway logs its own
-    /// unhandled-message warning. That is the correct failure: we want the
-    /// keyring to report that it wanted a prompt, not to have us answer one from
-    /// a worker thread during startup.
+    /// OpenSession("plain"). The session path is deliberately NOT exported: the
+    /// only callback that matters is Prompt and we never run one (see store()), so
+    /// exporting would mean a QObject stand-in purely for a callback that cannot
+    /// happen. A service calling Prompt anyway logs its own unhandled-message
+    /// warning — the correct failure, since answering a prompt from a worker
+    /// thread during startup is worse.
     Result<QString> openPlainSession() {
         QDBusMessage msg = serviceCall(qstr(kSecretServicePath), kServiceInterface,
                                        QStringLiteral("OpenSession"));

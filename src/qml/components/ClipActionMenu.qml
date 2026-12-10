@@ -2,23 +2,17 @@ import QtQuick
 import QtQuick.Controls
 import ChadVis
 
-/**
- * The card's overflow menu (REACTIVE-GUI-PLAN §6.2: "for clip verbs,
- * a context menu on ClipCard that opens the same controls — one menu
- * component, two entry points, not two menus").
- *
- * Entry points:
- *   - "Details & actions…" opens the clip's ClipDetailSheet, where
- *     ClipMutationsSection carries the full stateful verbs.
- *   - The single-shot verbs below (visibility, share, trash) call the same
- *     bridge invokables and report their settle on the card's own
- *     note line (ClipCard.mutationNote), filtered by clip id, so a
- *     card only ever narrates its own clip. Everything that needs
- *     a field, a picker, or a state readout routes to the sheet.
- *
- * Gate honesty matches the sheet: an entry is ABSENT when its gate
- * denies. Every entry is disabled while mutationsBusy.
- */
+// ClipCard's overflow menu: one menu component, two entry points, so clip verbs
+// are never duplicated (REACTIVE-GUI-PLAN §6.2).
+//
+// Details & actions opens the ClipDetailSheet, whose ClipMutationsSection holds
+// the full stateful verbs. The single-shot verbs here (visibility, share, trash)
+// call the same bridge invokables and report on the card's own note line,
+// filtered by clip id, so a card only narrates its own clip; anything needing a
+// field, picker or state readout goes to the sheet.
+//
+// Gate honesty matches the sheet: an entry is ABSENT when its gate denies, and
+// disabled while mutationsBusy.
 Menu {
     id: root
 

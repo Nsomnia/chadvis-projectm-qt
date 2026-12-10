@@ -1,36 +1,27 @@
 #pragma once
 // WhisperTranscriber.hpp - fill in lyrics (and their word timings) from audio.
 //
-// WHY THIS EXISTS
-// Suno's own karaoke path is one product and it fails often: an uploaded track, a
-// clip generated before aligned lyrics existed, or a 403 on the alignment route
-// leaves a song with TEXT and no timing, or with no text at all. The karaoke
-// renderer and the ASS burn-in can already consume word timings; nothing in the
-// tree could produce them locally. `lyrics/LyricTiming.hpp` states the gap
-// outright: an aligner needs an acoustic model, and it refuses to fabricate one
-// by assigning the Nth onset to the Nth word.
+// Suno's karaoke path fails often: an uploaded track, a clip from before aligned
+// lyrics, or a 403 on the alignment route leaves a song with text and no timing, or
+// no text at all. LyricTiming.hpp states the gap: an aligner needs an acoustic model,
+// and it refuses to fabricate one by assigning the Nth onset to the Nth word.
 //
-// This is that acoustic model, reached the cheapest honest way: whisper.cpp's own
-// CLI (`whisper-cli`, previously `main`) as a child process. Not linked, not
-// vendored. A subprocess keeps a multi-hundred-megabyte model and a C++ library
-// with its own build out of this one, keeps the licence boundary clean, and means
-// the feature is absent rather than broken when the binary is missing.
+// This is that model, reached the cheapest honest way: whisper.cpp's own CLI
+// (whisper-cli, previously main) as a child process -- not linked, not vendored. That
+// keeps a multi-hundred-megabyte model and a foreign build out of this one, keeps the
+// licence boundary clean, and makes the feature absent rather than broken when the
+// binary is missing.
 //
-// GRANULARITY, HONESTLY STATED
-// whisper reports SEGMENTS. With `-ml 1` (default here) a segment is about one
-// word, which is what the karaoke path wants. When it is not - a fast run of
-// syllables comes back as one segment - the words inside that segment are spread
-// evenly across the segment's [start, end]. That is interpolation inside a range
-// whisper itself measured, NOT onset detection, and it is labelled as such
-// (`WhisperWord::interpolated`) so a caller can decline to show it as precise.
+// Granularity, honestly stated: whisper reports SEGMENTS. With -ml 1 (the default here)
+// a segment is about one word. When it is not -- a fast run of syllables comes back as
+// one segment -- the words inside are spread evenly across whisper's own [start, end],
+// which is interpolation inside a measured range, not onset detection, and is labelled
+// (WhisperWord::interpolated) so a caller can decline to show it as precise.
 //
-// WHAT THIS DOES NOT DO
-// It does not align whisper's text to Suno's lyrics. Two texts from two sources
-// are a forced-alignment problem (that is slower-whisper's job, not whisper.cpp's),
-// and guessing a mapping would produce exactly the fabricated timing
-// LyricTiming.hpp refuses. So this is for a song with NO timing, and for a song
-// with NO text. Filling in missing timings for text you already have is a
-// different, harder task and is not claimed here.
+// It does NOT align whisper's text to Suno's lyrics: two texts from two sources is a
+// forced-alignment problem (slower-whisper's job, not whisper.cpp's), and guessing a
+// mapping would produce exactly the fabricated timing LyricTiming.hpp refuses. So this
+// is for a song with no timing or no text, not for filling gaps in text you have.
 
 #include "LyricsData.hpp"
 
@@ -95,9 +86,9 @@ struct WhisperOptions {
 
 /// Parse whisper.cpp's `-oj` output (`{"transcription":[{"offsets":{…},…}]}`).
 ///
-/// Separate from the process driver on purpose: it is the only part with a
-/// contract worth testing, and it is testable with no binary and no model.
-/// `error` receives a sentence fit to show a user when the parse fails.
+/// Separate from the process driver on purpose: the only part with a contract worth
+/// testing, and testable with no binary and no model. `error` gets a user-facing
+/// sentence on failure.
 [[nodiscard]] std::optional<WhisperTranscript>
 parseWhisperJson(const QByteArray& json, QString* error = nullptr);
 
@@ -106,11 +97,9 @@ parseWhisperJson(const QByteArray& json, QString* error = nullptr);
 [[nodiscard]] LyricsData toLyricsData(const WhisperTranscript& transcript,
                                       const std::string& songId = {});
 
-/// Drives one transcription at a time.
-///
-/// One at a time is deliberate: whisper is CPU-bound and already saturates the
-/// cores it is given, so a queue of parallel jobs would make every one of them
-/// slower on the reference machine (2 physical cores).
+/// Drives one transcription at a time, deliberately: whisper is CPU-bound and saturates
+/// the cores it is given, so parallel jobs would make every one slower on the reference
+/// machine (2 physical cores).
 class WhisperTranscriber : public QObject {
     Q_OBJECT
 
@@ -125,9 +114,8 @@ public:
     /// `whisper-cli` / `whisper.cpp` / `whisper` found on PATH. Empty when none.
     [[nodiscard]] QString findExecutable() const;
 
-    /// The PATH probe alone, with no options involved. Exposed because a caller
-    /// that has not chosen a model yet can still answer "is the CLI installed"
-    /// without constructing a transcriber to ask it.
+    /// The PATH probe alone, no options. Exposed so a caller that has not chosen a model
+    /// can still answer "is the CLI installed".
     [[nodiscard]] static QString probeExecutable();
 
     /// Both a CLI and a readable model file are present.

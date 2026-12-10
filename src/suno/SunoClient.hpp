@@ -1,13 +1,10 @@
 #pragma once
 // SunoClient.hpp - thin Suno API surface: rate-limited queue + endpoints.
 //
-// ALL auth knowledge lives in suno/auth/ (ClerkAuthClient, CredentialStore,
-// JwtUtils, AuthHeaders). This class only orchestrates:
-//   - restore/migrate credentials on startup (keychain, never TOML),
-//   - keep a bearer fresh (proactive timer + uniform single 401/403 retry),
-//   - stamp canonical studio-api headers onto outgoing requests,
-//   - back off and retry once on a 429/430/5xx instead of reading the error
-//     body as the answer.
+// All auth knowledge lives in suno/auth/. This class only orchestrates: restore
+// or migrate credentials on startup (keychain, never TOML), keep a bearer fresh
+// (proactive timer + one 401/403 retry), stamp studio-api headers, and back off
+// once on a 429/430/5xx instead of reading the error body as the answer.
 
 #include "HttpPolicy.hpp"
 #include "MangoLicense.hpp"
@@ -44,35 +41,33 @@ class QUrl;
 
 namespace vc::suno {
 
-/// True for a status a backoff can answer: 429/430 are the two spellings the
-/// service uses for "too fast", and 5xx is the origin failing rather than the
-/// request being wrong. Deliberately excludes 408 and every other 4xx -- a 400
-/// is this client's bug, and re-sending it only doubles the server's work.
+/// 429/430 are the two "too fast" spellings; 5xx is the origin failing. Excludes
+/// 408 and every other 4xx — a 400 is this client's bug, and re-sending doubles
+/// the server's work.
 [[nodiscard]] constexpr bool isTransientHttpFailure(int httpStatus) {
     return httpStatus == 429 || httpStatus == 430 || (httpStatus >= 500 && httpStatus <= 599);
 }
 
-/// The whole retry decision for an auth status, in one place so a test can
-/// hold the boundary without a live bearer refresh (which needs a Clerk reply
-/// no test can fake). A 403 is the same condition as a 401 (T0215): both clear
-/// on a fresh bearer, and the 401-only version signed a user out on a 403.
+/// The whole auth-retry decision, in one place so a test holds the boundary
+/// without a live bearer refresh (which needs a Clerk reply no test can fake).
+/// 403 is the same condition as 401 (T0215): both clear on a fresh bearer, and
+/// the 401-only version signed a user out on a 403.
 [[nodiscard]] constexpr bool mayRetryAuthFailure(int httpStatus, bool retryOnUnauthorized,
                                                  bool alreadyRetried, bool hasCredentials) {
     return isAuthFailure(httpStatus) && retryOnUnauthorized && !alreadyRetried && hasCredentials;
 }
 
 /// The same decision for a 429/430/5xx. `retryOnUnauthorized` is the caller's
-/// single "this request may be re-sent" flag: mutations pass false, which is
-/// what keeps a non-idempotent POST from being doubled by a 5xx.
+/// single "may be re-sent" flag: mutations pass false, so a non-idempotent POST
+/// is never doubled by a 5xx.
 [[nodiscard]] constexpr bool mayRetryTransientFailure(int httpStatus, bool retryOnUnauthorized,
                                                       bool alreadyRetried) {
     return isTransientHttpFailure(httpStatus) && retryOnUnauthorized && !alreadyRetried;
 }
 
 /// Delay before re-sending a 429/430/5xx: the origin's `Retry-After`
-/// (delta-seconds or an HTTP-date) clamped to [kMinRetryAfterMs,
-/// kMaxRetryAfterMs], otherwise a fixed floor. `nowEpochSecs` is injected so
-/// the date form is testable without freezing a clock.
+/// (delta-seconds or HTTP-date) clamped to [kMinRetryAfterMs, kMaxRetryAfterMs],
+/// else a fixed floor. `nowEpochSecs` is injected so the date form is testable.
 [[nodiscard]] std::int64_t transientRetryDelayMs(const QByteArray& retryAfterHeader,
                                                  std::int64_t nowEpochSecs);
 
@@ -80,13 +75,10 @@ namespace auth {
 class CredentialStore;
 }
 
-/// Serializes potentially-blocking credential-store operations on one private
-/// QThread owned by SunoClient. Restore requests are coalesced and every
-/// completion is explicitly hopped back to the caller's QObject thread.
-///
-/// This class is public as a narrow, injectable test seam: tests can prove the
-/// backend runs off-thread, the GUI hop is queued, and concurrent restores do
-/// not double-read without touching the real macOS keychain.
+/// Serializes blocking credential-store operations on one private QThread owned
+/// by SunoClient. Restore requests are coalesced; completions hop back to the
+/// caller's thread. Public as an injectable test seam: proves the backend runs
+/// off-thread and the GUI hop is queued without touching the real keychain.
 class CredentialStoreWorker final {
 public:
     enum class Operation {
@@ -147,11 +139,9 @@ private:
     Backend backend_;
     std::unique_ptr<QThread> workerThread_;
     QObject* worker_ = nullptr;
-    /// Set by the destructor before the join. Held by shared_ptr so the flag
-    /// itself survives even if the join fails and a queued lambda outlives
-    /// this object -- that lambda reads the flag through its own copy and
-    /// bails out instead of touching freed memory (T0032). Without this the
-    /// worker-thread lambda would dereference a destroyed CredentialStoreWorker.
+    /// Set by the destructor before the join. A shared_ptr so the flag itself
+    /// survives a failed join: an outliving queued lambda reads its own copy and
+    /// bails instead of dereferencing a destroyed CredentialStoreWorker (T0032).
     std::shared_ptr<std::atomic<bool>> shuttingDown_ =
         std::make_shared<std::atomic<bool>>(false);
     bool restoreInFlight_ = false;
@@ -181,12 +171,10 @@ public:
     /// Set a raw bearer JWT directly (e.g. pasted into settings).
     void setToken(const std::string& token);
 
-    /// Force a fresh bearer exchange for the currently stored credential,
-    /// even when setCookie() considered it unchanged. Import re-presses
-    /// land here: setCookie() no-ops on an identical header, so without
-    /// this a re-import after a failed verification would kick no network
-    /// request and leave the card on "verifying" forever. Safe to call
-    /// when an exchange is already in flight (it returns early).
+    /// Force a fresh bearer exchange even when setCookie() saw no change.
+    /// setCookie() no-ops on an identical header, so without this a re-import
+    /// after a failed verification kicks no request and leaves the card on
+    /// "verifying" forever. Returns early if an exchange is already in flight.
     void reverifyStoredCredential();
     std::string getCookie() const { return credentials_.cookieHeader.toStdString(); }
     QString configuredCredential() const { return configuredCredential_; }
@@ -202,14 +190,11 @@ public:
     void clearLocalCredentials();
 
     // ── API Methods ─────────────────────────────────────────────────────
-    /// POST /api/feed/v3 (captured contract): cursor-based library page.
-    /// nullopt cursor = first page. Truth about exhaustion lands in
-    /// nextCursor()/hasMorePages() once the reply parses.
-    /// `searchText` is the server-side library search (ENDPOINT-INVENTORY.md
-    /// 4.5, [T1] 2026-11-08): a non-empty term is sent as
-    /// filters.searchText on the feed request; an empty term omits the key
-    /// and returns the unfiltered feed. Opt-in: the default empty value
-    /// preserves the pre-search wire shape exactly.
+    /// POST /api/feed/v3 [T1]: cursor-based library page. nullopt cursor = first
+    /// page; exhaustion lands in nextCursor()/hasMorePages() after the parse.
+    /// `searchText` is server-side library search (§4.5, [T1] 2026-11-08), sent as
+    /// `filters.searchText`; empty omits the key, preserving the pre-search wire
+    /// shape exactly.
     void fetchLibraryPage(std::optional<QString> cursor, int limit = 20,
                           const QString& searchText = {});
     /// Cursor state from the most recent feed reply.
@@ -217,10 +202,9 @@ public:
     bool hasMorePages() const { return hasMore_; }
     void fetchAlignedLyrics(const std::string& clipId);
     /// POST /api/mango/rights: the content key for an encrypted media body.
-    ///
-    /// The answer is a key wrapped under SHA-256 of the token the request
-    /// carried, so the unwrap happens here, where the bearer is known, and
-    /// the caller receives plain key material or a reason.
+    /// The reply is a key wrapped under SHA-256 of the requesting token, so the
+    /// unwrap happens here where the bearer is known; the caller gets plain key
+    /// material or a reason.
     void requestContentKey(const std::string& clipId,
                             std::function<void(std::expected<ContentKey, QString>)> callback);
     void initiateWavConversion(const std::string& clipId);
@@ -229,11 +213,10 @@ public:
     void generate(const std::string& prompt, const std::string& tags, bool makeInstrumental = false,
                   const std::string& model = "chirp-v3.5");
 
-    /// Run an authenticated request through the rate-limiting queue.
-    /// Waits for a bearer when only a cookie is available. A 401/403 response
-    /// refreshes the bearer and retries exactly once; a 429/430/5xx backs off
-    /// for the origin's `Retry-After` (clamped) and retries exactly once. Both
-    /// are gated on `retryOnUnauthorized`, which is the one place a caller says
+    /// Run an authenticated request through the rate-limiting queue. Waits for a
+    /// bearer when only a cookie is available. 401/403 refreshes the bearer and
+    /// retries once; 429/430/5xx backs off per clamped `Retry-After` and retries
+    /// once. Both are gated on `retryOnUnauthorized` — the one place a caller says
     /// whether this request may be re-sent at all. The callback owns the reply.
     void enqueueAuthenticatedRequest(const QString& endpoint, const std::string& method,
                                      const QByteArray& data,
@@ -242,41 +225,31 @@ public:
 
     /// The ONE way to read the body of a reply this client issued.
     ///
-    /// Every reply tracked here is armed with an `http::BodyReader` that is
-    /// pumped from `readyRead`, so the bytes are moved out of Qt's buffer *as
-    /// they arrive* and a body past the class cap aborts the transfer mid-stream
-    /// rather than after the fact. This accessor then performs a final drain (a
-    /// reply can deliver its last bytes with no `readyRead` of its own) and
-    /// returns what the reader holds.
+    /// Tracked replies are armed with an `http::BodyReader` pumped from
+    /// `readyRead`, so bytes leave Qt's buffer as they arrive and an over-cap body
+    /// aborts mid-stream. This accessor drains any remainder and returns what the
+    /// reader holds.
     ///
-    /// It exists as a single accessor rather than leaving `reply->readAll()`
-    /// available because the two are mutually exclusive on a pumped reply, and
-    /// the failure is silent: **`readAll()` on a reply that has already been
-    /// pumped returns an empty QByteArray**, which is indistinguishable from a
-    /// server that sent nothing. A half-converted call site therefore produces
-    /// "Explore returned invalid JSON" rather than an error, and there is no way
-    /// to tell the two apart from the outside. Going through one accessor makes
-    /// the empty-body path unreachable by construction rather than by discipline.
+    /// It is the only accessor because the two are mutually exclusive on a pumped
+    /// reply and the failure is silent: `readAll()` on a pumped reply returns an
+    /// empty QByteArray, indistinguishable from a server that sent nothing, so a
+    /// half-converted call site reports "invalid JSON" instead of an error. One
+    /// accessor makes that path unreachable by construction.
     ///
-    /// The error string names the limit (e.g. "studio API response exceeded the
-    /// 16777216 byte response cap (at least 16777217 bytes received)") because a
-    /// body that breached its cap is *aborted*, so `reply->errorString()` says
-    /// only "Operation canceled" -- which teaches a user nothing.
-    ///
-    /// Contract: repeatable while the reply is tracked (each call drains, then
-    /// returns the same bytes). After untracking, a reply whose body breached its
-    /// cap reports that diagnosis exactly once and then reports itself as unknown
-    /// -- the diagnosis is consumed by the handler that surfaces it.
+    /// The error names the limit because a breached cap aborts the reply, leaving
+    /// `errorString()` as a useless "Operation canceled". Repeatable while the
+    /// reply is tracked; after untracking, a breached reply reports its diagnosis
+    /// exactly once and then as unknown.
     [[nodiscard]] std::expected<QByteArray, QString> readTrackedBody(QNetworkReply* reply);
 
-    /// Number of replies currently holding a pumped body buffer. Non-zero means
-    /// up to `http::maxResponseBytes` is retained per reply, so this is the
-    /// number that says whether a long-lived client is accumulating readers.
+    /// Replies holding a pumped body buffer. Each may retain up to
+    /// `http::maxResponseBytes`, so this says whether a client is accumulating
+    /// readers.
     [[nodiscard]] std::size_t trackedReaderCount() const { return bodyReaders_.size(); }
 
-    /// Breaches carried past the teardown of a reply that finished, waiting to be
-    /// reported by `readTrackedBody`. Each entry is a `PolicyFailure`, not a body,
-    /// and dead keys are pruned on every untrack, so this cannot grow unbounded.
+    /// Breaches carried past teardown, waiting to be reported by
+    /// `readTrackedBody`. A `PolicyFailure`, not a body; dead keys are pruned on
+    /// every untrack, so it cannot grow unbounded.
     [[nodiscard]] std::size_t carriedFailureCount() const { return bodyFailures_.size(); }
 
     QNetworkAccessManager* networkManager() { return manager_; }
@@ -284,8 +257,8 @@ public:
     // ── Auth state (see auth::AuthState) ────────────────────────────────
     auth::AuthState authState() const { return authState_; }
     /// Last Clerk/storage failure classification, published on this QObject's
-    /// thread. The atomic keeps diagnostic reads safe without exposing enum
-    /// internals through the QML bridge.
+    /// thread; the atomic keeps diagnostic reads safe without exposing enum
+    /// internals to QML.
     [[nodiscard]] auth::AuthFailureKind authFailureKind() const noexcept {
         return authFailureKind_.load(std::memory_order_acquire);
     }
@@ -295,33 +268,29 @@ public:
     Signal<const std::vector<SunoClip>&> libraryFetched;
     Signal<const std::vector<SunoClip>&> generationStarted;
     Signal<std::string, std::string> alignedLyricsFetched;
-    /// (clipId, reason) — the lyrics-scoped failure twin of
-    /// alignedLyricsFetched. Every issued lyrics request lands in exactly one
-    /// of the two, so the lyrics manager can size its concurrency from them
-    /// alone rather than from the global errorOccurred broadcast, which also
-    /// fires for unrelated failures.
+    /// (clipId, reason) — the failure twin of alignedLyricsFetched. Every issued
+    /// lyrics request lands in exactly one of the two, so the lyrics manager sizes
+    /// its concurrency from them rather than from the global errorOccurred, which
+    /// also fires for unrelated failures.
     Signal<std::string, std::string> lyricsFetchFailed;
     Signal<std::string, std::string> wavConversionReady;
-    // Removed: `tokenChanged` carried the live bearer as a std::string and had
-    // zero subscribers repo-wide (T0031). It was a standing invitation to log
-    // the token, which AGENTS.md forbids; auth state is already observable
-    // through authStateChanged / needsReauth without carrying the secret.
+    // `tokenChanged` (removed, T0031) carried the live bearer and had no
+    // subscribers: an invitation to log a token, which AGENTS.md forbids. Auth
+    // state is observable through authStateChanged/needsReauth already.
     Signal<std::string> errorOccurred;
-    /// One feed page could not be parsed -- a malformed envelope, not a
-    /// transport failure (T0167). Distinct from errorOccurred, which is the
-    /// global broadcast and also fires for explore, notifications and uploads:
-    /// a listener that cleared its sync gate on that would abort a library sync
-    /// because of an unrelated lyrics failure, the exact coupling the lyrics
-    /// manager was moved off in the T0017 fix. This carries only library-page
-    /// faults, so the library manager can react to its own.
+    /// One feed page could not be parsed — a malformed envelope, not a transport
+    /// failure (T0167). Distinct from errorOccurred, which also fires for explore,
+    /// notifications and uploads: clearing a sync gate on that aborted a library
+    /// sync over an unrelated lyrics failure (the T0017 coupling). Library-page
+    /// faults only.
     Signal<std::string> libraryPageFailed;
 
 signals:
     /// Touch/retry chain exhausted; user must supply fresh credentials.
     void needsReauth();
     void authStateChanged();
-    /// Emitted when the last auth failure changes or clears. The value is
-    /// intentionally not an enum argument; consumers map it to a stable string.
+    /// The last auth failure changed or cleared. Not an enum argument;
+    /// consumers map it to a stable string.
     void authFailureKindChanged();
     void credentialChanged();
     void credentialInvalidated();
@@ -370,9 +339,9 @@ private:
     void removeTrackedReply(QNetworkReply* reply);
     void abortTrackedReplies();
 
-    // Bounded response bodies. The reader is armed from readyRead so the cap stops
-    // the bytes *arriving*; the failure is carried out of the reader at untrack so
-    // the one diagnostic that matters survives the teardown that destroys it.
+    // Bounded response bodies: the reader is armed from readyRead so the cap stops
+    // bytes arriving; the failure is carried out at untrack so the diagnostic
+    // survives the teardown that destroys it.
     void armBodyReader(QNetworkReply* reply);
     void pumpTrackedBody(QNetworkReply* reply);
     void pruneCarriedFailures();
@@ -402,7 +371,7 @@ private:
     std::deque<PendingRequest> requestQueue_;
     QTimer* queueTimer_;
     /// One-shot backoff for a 429/430/5xx re-send. Separate from queueTimer_,
-    /// which is the 1 request/second pacing clock rather than a deadline.
+    /// which is the 1 req/s pacing clock, not a deadline.
     QTimer* transientRetryTimer_;
     std::deque<PendingRequest> transientQueue_;
     quint64 requestEpoch_ = 1;
@@ -413,48 +382,29 @@ private:
     // removeTrackedReply(), cleared wholesale in abortTrackedReplies().
     QHash<QNetworkReply*, http::BodyReader> bodyReaders_;
 
-    /// A breach being carried past the teardown of the reader that detected it.
+    /// A breach carried past the teardown of the reader that detected it.
     struct CarriedBodyFailure {
         http::PolicyFailure failure;
         /// Set the moment `readTrackedBody` hands this diagnosis to a caller.
         ///
-        /// This exists because of one **observed** ordering, not a suspected one.
-        /// `PumpingReply::abort()` emits `finished()` synchronously, so on a breach
-        /// the whole sequence runs inside one `feed()` call:
-        ///
-        ///   1. `readyRead` -> `pumpTrackedBody` -> reader refuses -> `reply->abort()`
-        ///   2. `finished()` lands in `handleReplyFinished`, which arms its untrack
-        ///      `qScopeGuard` and has NOT run it yet, then calls the callback
-        ///   3. the callback calls `readTrackedBody`, which finds the reader STILL
-        ///      PRESENT and serves the sticky failure from there -- diagnosis #1.
-        ///      `bodyFailures_` is still empty at this point, so consuming it here
-        ///      suppresses nothing.
-        ///   4. the callback returns, the guard fires, and `removeTrackedReply`
-        ///      re-inserts the very failure that was just reported
-        ///   5. the next ask finds it and reports the identical sentence: #2.
-        ///
-        /// Instrumentation of exactly that path (`fprintf` probes in
-        /// `readTrackedBody` and `removeTrackedReply`, since removed) printed:
-        ///
-        ///   ENTER carriedFromMap=0 readerPresent=1 / RETURN-sticky
-        ///   removeTrackedReply INSERT carried failure
-        ///   ENTER carriedFromMap=1 readerPresent=0 / RETURN-carried
-        ///
-        /// So the flag is set by step 3 and honoured by step 4. It lives here,
-        /// beside the failure it describes, rather than in a parallel container so
-        /// that the two cannot drift out of step.
+        /// One observed ordering, all inside a single `feed()` call, because
+        /// `PumpingReply::abort()` emits `finished()` synchronously: abort ->
+        /// `handleReplyFinished` arms its untrack guard -> callback calls
+        /// `readTrackedBody`, which still finds the reader and serves the sticky
+        /// failure (diagnosis #1) -> the guard fires and `removeTrackedReply`
+        /// re-inserts the same failure -> the next ask reports it again. This flag
+        /// is set by the first read and honoured by the re-insert, so the sentence
+        /// is delivered once. It lives beside the failure it describes so the two
+        /// cannot drift apart.
         bool delivered{false};
     };
 
-    /// Reply -> the breach to report for it, and whether it has been reported.
+    /// Reply -> the breach to report for it, and whether it was reported.
     ///
     /// The copy exists because the reader holding the sticky `PolicyFailure` is
-    /// destroyed on untrack, and that failure is the ONLY thing that names the
-    /// limit -- without it, a reply aborted precisely so the user could be told
-    /// why reports nothing but "Operation canceled". Keyed on a raw pointer, so an
-    /// entry is consumed by the first read that asks about its own reply (see
-    /// `readTrackedBody`) and pruned when the key dies; it is never read twice and
-    /// never outlives the reply it names.
+    /// destroyed on untrack, and that failure is the only thing naming the limit:
+    /// without it a deliberately aborted reply reports only "Operation canceled".
+    /// Consumed by the first read for its own reply and pruned when the key dies.
     QHash<QNetworkReply*, CarriedBodyFailure> bodyFailures_;
 
     // Auth subsystem
@@ -469,13 +419,13 @@ private:
     QString deviceId_;
     QTimer* refreshTimer_;       ///< Proactive bearer refresh at expiry-minus-margin.
     bool clerkExchangeInFlight_ = false; ///< One Clerk exchange at a time.
-    /// The outstanding exchange is a tokens request. Only then may a
-    /// protocol/shape failure fall back to touch (see
-    /// onClerkAuthFailedInternal); a rejected credential must fail at once,
-    /// because touch would be rejected with the same cookies.
+    /// The outstanding exchange is a tokens request, the only case where a
+    /// protocol/shape failure may fall back to touch (see
+    /// onClerkAuthFailedInternal): a rejected credential must fail at once, since
+    /// touch would be rejected with the same cookies.
     bool tokensExchangeInFlight_ = false;
-    /// Touch has already been tried as the fallback for the current logical
-    /// exchange, so a second failure is terminal rather than a loop.
+    /// Touch was already tried for the current logical exchange, so a second
+    /// failure is terminal rather than a loop.
     bool touchFallbackAttempted_ = false;
     bool refreshAfterRestore_ = false;
     quint64 authExchangeEpoch_ = 0;

@@ -54,19 +54,17 @@ Result<void> Bridge::init(const ProjectMConfig& config) {
     if (auto result = scanPresets(config.presetPath); !result) {
         return result;
     }
-    // Preset state (favourites/blacklist) is loaded by the Application, BEFORE
-    // it launches the manager's async scan: the worker snapshots the favourite
-    // name sets at request time, so a scan started without them would publish
-    // a generation that clobbers every favourite with the empty sets.
+    // Application loads favourites/blacklist BEFORE the async scan: the worker
+    // snapshots the name sets at request time, so a scan without them publishes a
+    // generation that clobbers every favourite.
 
     if (config.useDefaultPreset) {
         engine_.setPresetDuration(0);
     } else if (!config.forcePreset.empty()) {
-        // The shared manager's scan may still be in flight; selectByName
-        // stores a pending name the worker applies at publish time. Initial
-        // playback order needs no manager call at all: the engine's own
-        // playlist starts at position 0 (shuffled where configured, set
-        // above), and onPlaylistSwitched back-fills the manager selection.
+        // The shared manager's scan may still be in flight; selectByName stores a
+        // pending name the worker applies at publish. Initial playback order needs
+        // no manager call: the engine playlist starts at position 0 and
+        // onPlaylistSwitched back-fills the selection.
         presetManager_.selectByName(config.forcePreset);
     }
 
@@ -79,9 +77,8 @@ void Bridge::shutdown() {
 }
 
 void Bridge::abandon() {
-    // T0026: teardown with no usable GL context -- leak both native handles
-    // rather than running their destroy paths. See Engine::abandon() and
-    // Playlist::abandon(); this issues no calls at all.
+    // T0026: no usable GL context, so leak both handles rather than run their
+    // destroy paths (Engine::abandon(), Playlist::abandon()). Issues no calls.
     playlist_.abandon();
     engine_.abandon();
 }
@@ -93,11 +90,9 @@ Result<void> Bridge::scanPresets(const fs::path& path) {
         return Result<void>::ok();
     }
 
-    // The manager is shared with the QML side and its scan is owned by the
-    // manager's own worker: never walk the tree synchronously from here.
-    // scanAsync coalesces with a walk already in flight, and falls back to a
-    // synchronous scan only for a manager with no publish context — the
-    // standalone/test shape.
+    // The manager is shared with QML and its scan belongs to its worker: never walk
+    // synchronously here. scanAsync coalesces with an in-flight walk and falls back
+    // to synchronous only with no publish context (the standalone/test shape).
     if (presetManager_.empty() && !presetManager_.scanInFlight()) {
         presetManager_.scanAsync(path, true);
     }
@@ -123,13 +118,10 @@ void Bridge::syncState() {
     {
         std::lock_guard<std::mutex> lock(loadMutex_);
         if (!pendingLoadPath_.empty()) {
-            // Raise only when the last state was false. The flag lives across a
-            // frame boundary, so emitting true:success:true over two back-to-back
-            // loads would be a lie that readers could not act on. The renderer
-            // checks presetLoading_ at the TOP of the frame, so the raise must be
-            // visible to the frame before the load runs -- which is why this
-            // branch happens before the load at all, and why the lowered edge
-            // lands on the NEXT frame's syncState rather than inside the current one.
+            // Raise only on the false edge. The flag spans frame boundaries, so
+            // true:success:true over two back-to-back loads would be a lie. The
+            // renderer reads presetLoading_ at the TOP of a frame, so the raise must
+            // precede the load, and the lowered edge lands on the next frame.
             if (!presetLoadingPending_) {
                 presetLoadingPending_ = true;
                 presetLoading.emitSignal(true);

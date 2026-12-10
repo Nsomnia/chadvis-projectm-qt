@@ -13,22 +13,17 @@ namespace vc {
 
 template <typename... Args>
 class Signal {
-    /// Lifetime: a Signal knows nothing about its subscribers. `Slot` is a
-    /// plain `std::function` with no link back to the subscriber object, so a
-    /// subscriber that captures `this` and dies while the signal lives on
-    /// leaves the signal holding a callable into freed memory -- the next
-    /// emit calls it. The contract is explicit: retain the `SlotId` returned
-    /// by `connect` and pass it to `disconnect` before the subscriber is
-    /// destroyed. (Qt `connect`s on QObject classes are safe by contrast: the
-    /// context object severs them automatically.)
+    /// Lifetime: a Signal knows nothing about its subscribers. `Slot` is a plain
+    /// `std::function`, so a subscriber that captures `this` and dies leaves a
+    /// callable into freed memory. Retain the `SlotId` from `connect` and
+    /// `disconnect` it before the subscriber dies (Qt's context object does this
+    /// automatically; this does not).
     ///
-    /// Concurrency: every member is mutex-protected, so `connect`/`disconnect`
-    /// may race an `emitSignal` on another thread. An emit snapshots the
-    /// active slots under the mutex before invoking, and a `disconnect` landing
-    /// during that emit only marks the connection inactive and defers the sweep
-    /// (see `emitDepth_`), so the snapshot is never invalidated. What
-    /// `disconnect` does not buy is exclusion from a slot already running:
-    /// destruction must not race the last emit *into* a subscriber.
+    /// Concurrency: every member is mutex-protected, so `connect`/`disconnect` may
+    /// race an emit. An emit snapshots the active slots under the mutex, and a
+    /// `disconnect` during it only marks the connection inactive and defers the
+    /// sweep (`emitDepth_`), so the snapshot stays valid. It does not exclude a
+    /// slot already running: destruction must not race the last emit into one.
 
 public:
     using Slot = std::function<void(Args...)>;
@@ -59,30 +54,21 @@ private:
     std::vector<Connection> slots_;
     SlotId nextId_{0};
     mutable std::mutex mutex_;
-    /// Depth of the current emit chain. A slot may emit this same signal --
-    /// layered bridges make that easy -- so `emitSignal` is re-entrant, and only
-    /// the outermost emit may touch `slots_`. A plain bool was wrong here: the
-    /// inner emit's `false` cleared the flag the outer one still depended on,
-    /// which both ran the sweep early and routed the outer emit's remaining
-    /// `disconnect` calls straight to `erase_if` on the live connection list.
+    /// Depth of the current emit chain. A slot may emit this same signal, so
+    /// `emitSignal` is re-entrant and only the outermost emit may touch `slots_`.
+    /// A bool was wrong: an inner `false` ran the sweep early and sent the outer
+    /// emit's remaining `disconnect` calls into `erase_if` on the live list.
     std::size_t emitDepth_{0};
-    /// Set only when a mark actually changed a connection, so the outermost
-    /// emit's sweep is skipped on the overwhelmingly common path where nothing
-    /// was disconnected. Cleared by that sweep, and never anywhere else, so it
-    /// cannot be lost before the emit chain that set it unwinds.
+    /// Set only when a mark changed a connection, so the common no-disconnect
+    /// emit skips the sweep. Cleared by that sweep and nowhere else.
     bool cleanupPending_{false};
 
-    /// Leaves the emit chain: only the emit whose decrement lands on zero owns
-    /// the sweep, and a subscriber can throw, so this runs from a destructor
-    /// (`EmitGuard`) where it is the only code that gets to run. A depth
-    /// stranded above zero would disable the deferred cleanup for the rest of
-    /// the Signal's life: every later `disconnect` would take the mark-only
-    /// path, so dead connections would be called forever and never swept.
-    ///
-    /// `noexcept` is sound because the mutex is never held across a slot
-    /// invocation -- `connect`, `disconnect` and `disconnectAll` only touch
-    /// `slots_` -- so the lock here cannot deadlock, and `std::erase_if` on a
-    /// vector of `std::function` cannot throw.
+    /// Leaves the emit chain; only the emit whose decrement lands on zero sweeps.
+    /// A subscriber can throw, so this runs from `EmitGuard`'s destructor, the one
+    /// thing guaranteed to run. A depth stranded above zero would disable the
+    /// deferred cleanup for good: dead connections called forever, never swept.
+    /// `noexcept` holds: the mutex is never held across a slot invocation, and
+    /// `std::erase_if` on a vector of `std::function` cannot throw.
     void leaveEmit() noexcept {
         std::lock_guard lock(mutex_);
         if (--emitDepth_ > 0) {
@@ -97,9 +83,8 @@ private:
         }
     }
 
-    /// RAII owner of one level of the emit chain. The destructor is the only
-    /// thing that can run when a subscriber throws, so the decrement lives there
-    /// rather than at the end of `emitSignal`.
+    /// RAII owner of one emit level. The decrement lives in the destructor because
+    /// a throwing subscriber runs no code after it.
     class EmitGuard {
     public:
         explicit EmitGuard(Signal& owner) noexcept : owner_(&owner) {}
@@ -138,9 +123,8 @@ public:
         if (emitDepth_ == 0) {
             std::erase_if(slots_, [id](const Connection& c) { return c.id == id; });
         } else {
-            // Mark as inactive, cleanup later. The flag records that something
-            // actually changed, so an outer emit that never has anything to
-            // sweep skips the sweep.
+            // Mark inactive, clean up later. The flag records that something
+            // changed, so an emit with nothing to sweep skips it.
             for (auto& conn : slots_) {
                 if (conn.id == id && conn.active) {
                     conn.active = false;
@@ -165,48 +149,24 @@ public:
         }
     }
 
-    // Emit signal to all connected slots
+    // Emit to all connected slots.
     //
-    // Perfect forwarding, deliberately. The old signature took the payload by
-    // value and passed it on as an lvalue, so every subscriber
-    // copy-constructed it: on `frameCaptured` that is ~8 MB of memcpy per frame
-    // per subscriber on the GUI thread, immediately after a GPU readback that
-    // already cost the same again. A `std::vector<u8>` move is a 24-byte buffer
-    // steal, so copies and moves are not comparable costs -- the defect was
-    // always measured in bytes, and a copy is what it was.
-    //
-    // `Ts&&...` is a *deduced* forwarding reference and not `Args&&...` on
-    // purpose. `Args` is pinned by the class template parameter list, which
-    // makes `Args&&` an rvalue reference to a fixed type rather than a
-    // forwarding reference: it would reject every non-const lvalue caller
-    // (currentPos_, currentIndex_, state_, index, name, ...), of which this
-    // tree has about twenty. Deducting per call accepts lvalues, rvalues and
-    // const lvalues and forwards the value category exactly. The price is that
-    // deduction constrains nothing against the declared payload, so the
-    // static_assert at the top of `emitSignal` restores that check.
-    //
-    // A move is destructive, so the *last* active subscriber takes the
-    // forwarded value and every earlier one takes a copy of the still-intact
-    // payload; forwarding to all of them would hand subscribers 2..N a
-    // moved-from object. `frameCaptured` has exactly one production subscriber
-    // (VisualizerWindow.cpp:83; the only other connects are in tests), so the
-    // hot path takes the forwarded branch and pays zero copies -- which is the
-    // entire point of the change. Measured, old to new:
-    //
-    //     1 sub, rvalue    copies 1 -> 0    moves 2 -> 2
-    //     1 sub, lvalue    copies 2 -> 1    moves 1 -> 1
-    //     2 sub, lvalue    copies 3 -> 2    moves 2 -> 2
-    //     3 sub, rvalue    copies 3 -> 2    moves 4 -> 4
-    //
-    // Strictly copy-reducing and move-neutral in every case. Note the old code
-    // was never "N copies + 1 move": the by-value parameter meant N copies and
-    // N+1 moves.
+    // Perfect forwarding is deliberate: the old by-value parameter copied the
+    // payload once per subscriber, ~8 MB per frame on `frameCaptured` right after
+    // the GPU readback.
+    // `Ts&&...` is deduced so it is a real forwarding reference. `Args&&` would be
+    // pinned by the class parameters and reject every non-const lvalue caller; the
+    // static_assert below restores the type check deduction gives up.
+    // A move is destructive, so the *last* active subscriber takes the forwarded
+    // value and earlier ones copy the still-intact payload. `frameCaptured` has
+    // one production subscriber (VisualizerWindow.cpp:83), so the hot path pays
+    // zero copies. Measured copies, old -> new: 1 sub rvalue 1->0, 1 sub lvalue
+    // 2->1, 2 subs lvalue 3->2, 3 subs rvalue 3->2; moves unchanged.
     template <typename... Ts>
     void emitSignal(Ts&&... args) {
-        // The call site no longer constrains anything by itself, so constrain it
-        // here -- otherwise a wrong-typed call would fail deep inside
-        // `std::function`'s invoker, naming the subscriber's lambda parameter
-        // instead of the signal's payload.
+        // Constrain here: deduction no longer does, and a wrong-typed call would
+        // otherwise fail inside std::function's invoker, naming the lambda's
+        // parameter instead of the payload.
         static_assert(sizeof...(Ts) == sizeof...(Args) &&
                               (std::is_convertible_v<Ts, Args> && ... && true),
                       "emitSignal arguments must match the signal's declared payload");
@@ -220,10 +180,8 @@ public:
                     slotsToCall.push_back(conn.callback);
                 }
             }
-            // Entered last, inside the same critical section: if building the
-            // snapshot throws, the depth is left untouched, and nothing between
-            // this increment and the guard can throw either -- so the guard
-            // below owns the decrement unconditionally.
+            // Entered last inside the same critical section: nothing between this
+            // increment and the guard can throw, so the guard owns the decrement.
             ++emitDepth_;
         }
         const EmitGuard guard{*this};

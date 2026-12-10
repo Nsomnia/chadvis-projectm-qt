@@ -6,12 +6,10 @@ Item {
     id: root
     anchors.fill: parent
 
-    // Overlays are persisted as JSON and read back as a plain map (OverlayBridge).
-    // Every field below is therefore `modelData.<key>` over data whose schema can
-    // drift -- a renamed or missing key yields `undefined`, and `undefined * 2`
-    // is NaN, which Qt Quick turns into an invisible item at a nonsense position
-    // rather than an error. One defaulted binding per field is the cheap guard
-    // (T0077); the Repeater itself still renders whatever the bridge publishes.
+    // Overlays are persisted as JSON and read back as a plain map, so the schema
+    // can drift: a missing key yields undefined, and undefined * 2 is NaN, which
+    // Qt Quick renders as an invisible item at a nonsense position rather than
+    // an error. One defaulted binding per field is the guard.
     Repeater {
         model: OverlayBridge.overlays
 
@@ -32,7 +30,7 @@ Item {
             height: overlayText.height
             opacity: baseOpacity
 
-            // Glow backdrop for modern aesthetic
+            // Glow backdrop
             Rectangle {
                 anchors.centerIn: parent
                 width: overlayText.width + 20
@@ -42,10 +40,9 @@ Item {
                 opacity: 0.15
                 visible: overlayItem.glowing
 
-                // A real animation, not `Math.sin(Date.now() ...)`: Date.now() is
-                // not a bindable property, so that expression was evaluated once
-                // and the "reactive" glow was frozen at whatever the clock said
-                // when the delegate was created (T0078).
+                // A real animation, not Math.sin(Date.now()): Date.now() is not
+                // bindable, so that expression froze at whatever the clock said
+                // when the delegate was created.
                 scale: 1.0
                 SequentialAnimation on scale {
                     running: overlayItem.glowing && AudioBridge.isPlaying
@@ -78,10 +75,8 @@ Item {
                 }
             }
 
-            // Animation logic based on the overlay's animation index. Each
-            // animation drives `overlayItem` directly, so the base bindings above
-            // are the resting state and the animation is the only writer while it
-            // runs.
+            // Animations drive overlayItem directly, so the bindings above are
+            // the resting state and the running animation is the only writer.
             SequentialAnimation {
                 running: overlayItem.animation === 1 // Fade Pulse
                 loops: Animation.Infinite

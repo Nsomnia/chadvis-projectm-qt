@@ -16,16 +16,10 @@ namespace vc::file {
 
 namespace {
 
-// Resolve a generic per-user base directory via QStandardPaths and append the
-// app-specific directory name ourselves.
-//
-// The Generic* locations are used deliberately: they derive purely from the
-// environment (XDG_* vars / HOME on Unix, %APPDATA%/%LOCALAPPDATA% on Windows)
-// and do NOT consult the application name, so they are safe before
-// QCoreApplication exists or before setApplicationName() has run. On Unix they
-// honor XDG_CONFIG_HOME/XDG_DATA_HOME/XDG_CACHE_HOME with the standard HOME
-// fallbacks, preserving the exact on-disk layout of the previous hand-rolled
-// resolution (~/.config|~/.local/share|~/.cache + chadvis-projectm-qt).
+// Resolve a generic per-user base directory via QStandardPaths, then append the
+// app directory ourselves. The Generic* locations are deliberate: they derive
+// from the environment only (XDG_*, %APPDATA%) and never from the application
+// name, so they are safe before QCoreApplication exists or is named.
 fs::path genericBaseDir(QStandardPaths::StandardLocation location,
                         const fs::path& lastResort) {
     const QString base = QStandardPaths::writableLocation(location);
@@ -34,10 +28,9 @@ fs::path genericBaseDir(QStandardPaths::StandardLocation location,
     return fs::path(base.toStdString()) / "chadvis-projectm-qt";
 }
 
-// projectM presets reach disk with mixed-case extensions (.MILK, .Milk) and in
-// .milk7 / .milkdrop spellings. The extension sets are lowercase, so fold the
-// entry's extension before the lookup. Shared by directoryHoldsPresets() and
-// listFiles() so the two probes cannot drift apart on case handling.
+// Presets arrive with mixed-case extensions (.MILK, .Milk, .milk7), so fold the
+// extension before lookup. Shared by directoryHoldsPresets() and listFiles() so
+// the two probes cannot drift on case handling.
 bool hasExtension(const fs::path& path,
                   const std::set<std::string>& extensions) {
     std::string ext = path.extension().string();
@@ -48,11 +41,10 @@ bool hasExtension(const fs::path& path,
     return extensions.contains(ext);
 }
 
-// ── Preset directory probe ───────────────────────────────────────────
-// True when `dir` holds a preset file at its top level or exactly one level
-// down. One level is what a real pack looks like (cream-of-the-crop ships one
-// directory per category), and it is cheap enough to run on every start --
-// unlike a full recursive walk, which the scan itself already owns.
+// ── Preset directory probe ──
+// True when `dir` holds a preset at its top level or exactly one level down: what
+// a real pack looks like, and cheap enough to run on every start (the scan owns
+// the full walk).
 bool directoryHoldsPresets(const fs::path& dir) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec))
@@ -84,9 +76,9 @@ bool directoryHoldsPresets(const fs::path& dir) {
     return false;
 }
 
-// ── ByteSizeFormatter ────────────────────────────────────────────────
-// Single 1024-ladder shared by humanSize()/humanSizeQString(); the public
-// wrappers own only their output formatting.
+// ── ByteSizeFormatter ──
+// One 1024-ladder shared by humanSize()/humanSizeQString(); the wrappers own only
+// output formatting.
 struct ByteSizeComponent {
     double value;
     int unitIndex; // 0=B .. 4=TB
@@ -104,8 +96,8 @@ ByteSizeComponent byteSizeComponents(std::uintmax_t bytes) {
     return {size, unit};
 }
 
-// ── TimecodeFormatter ────────────────────────────────────────────────
-// Single h/m/s decomposition shared by formatDuration()/formatDurationQString().
+// ── TimecodeFormatter ──
+// One h/m/s decomposition shared by formatDuration()/formatDurationQString().
 struct TimecodeComponents {
     long long hours;
     long long minutes;
@@ -117,16 +109,12 @@ TimecodeComponents timecodeComponents(long long totalMs) {
     return {t / 3600000, (t % 3600000) / 60000, (t % 60000) / 1000};
 }
 
-// ── Filename safety ──────────────────────────────────────────────────
-// Helpers for sanitizeFilename(); see that function for the policy they serve.
+// ── Filename safety ──
+// Helpers for sanitizeFilename(); see that function for the policy.
 
-/// Length in bytes of the UTF-8 sequence whose lead byte is `lead`.
-///
-/// Returns 1 for an ASCII byte, for a continuation byte (10xxxxxx) and for
-/// anything that is not a valid lead byte, so a caller stepping through a
-/// buffer one sequence at a time always makes progress. Valid UTF-8 from
-/// QString::toUtf8() never exercises the last two cases; the value is
-/// defensive rather than load-bearing.
+/// Length in bytes of the UTF-8 sequence led by `lead`.
+/// Returns 1 for ASCII, for a continuation byte (10xxxxxx) and for an invalid
+/// lead byte, so a caller stepping one sequence at a time always progresses.
 constexpr std::size_t utf8SequenceLength(unsigned char lead) noexcept {
     if (lead < 0x80) return 1;
     if ((lead & 0xE0) == 0xC0) return 2;
@@ -135,13 +123,10 @@ constexpr std::size_t utf8SequenceLength(unsigned char lead) noexcept {
     return 1;
 }
 
-/// True when `stem` is a Win32 reserved device name, compared case-insensitively.
-///
-/// The comparison is on the STEM, not on the whole name, because that is how
-/// Win32 matches: "CON", "con.mp3" and "LPT1.txt" all name a device. The
-/// lowercasing is ASCII-only on purpose -- tolower() is locale-dependent and
-/// the reserved list is ASCII, so a non-ASCII byte can never equal one of them
-/// and must not be folded into one.
+/// True when `stem` is a Win32 reserved device name, case-insensitively.
+/// Matched on the stem, because that is how Win32 matches ("con.mp3" is a
+/// device). ASCII-only lowercasing on purpose: tolower() is locale-dependent and
+/// no non-ASCII byte can equal one of these names.
 bool isReservedDeviceStem(const std::string& stem) {
     static const std::set<std::string> reservedDeviceNames = {
             "con",  "prn",  "aux",  "nul",  "com1", "com2", "com3", "com4", "com5", "com6", "com7",
@@ -172,9 +157,8 @@ fs::path cacheDir() {
 }
 
 fs::path presetsDir() {
-    // The user's own drop folder is checked for *content*, not mere existence:
-    // dataDir()/presets is also the create-for-later fallback, and an empty
-    // directory there must not shadow the bundled pack.
+    // The user's drop folder is checked for *content*: dataDir()/presets is also
+    // the create-for-later fallback, so an empty one must not shadow the pack.
     const fs::path userDir = dataDir() / "presets";
 
     std::vector<fs::path> candidates = {"/usr/share/projectM/presets",
@@ -186,11 +170,10 @@ fs::path presetsDir() {
 #endif
                                         "/usr/share/projectm-presets"};
 
-    // The pack this build fetched and installed. A dev binary reads it from the
-    // build tree through the definition; an installed one carries it inside the
-    // .app on macOS and in share/ elsewhere, so both spellings are probed. This
-    // needs a live application object, which is why the app-relative half is
-    // skipped rather than assumed when presetsDir() runs before one exists.
+    // The pack this build installed. A dev binary reads it from the build tree via
+    // the definition; an installed one carries it in the .app (macOS) or share/,
+    // so both spellings are probed. The app-relative half needs a live application
+    // object and is skipped when presetsDir() runs before one exists.
 #ifdef CHADVIS_BUNDLED_PRESET_DIR
     candidates.emplace_back(CHADVIS_BUNDLED_PRESET_DIR);
 #endif
@@ -201,8 +184,7 @@ fs::path presetsDir() {
         candidates.push_back(appDir / "presets");
     }
 
-    // Explicit override beats every default, including the bundled pack -- the
-    // reason it exists is a user whose own library should win.
+    // Explicit override beats every default, including the bundled pack.
     if (const char* envDir = std::getenv("CHADVIS_PRESET_DIR");
         envDir != nullptr && *envDir != '\0' && fs::is_directory(envDir)) {
         return envDir;
@@ -315,13 +297,10 @@ std::vector<fs::path> listFiles(const fs::path& dir,
 
     try {
         if (recursive) {
-            // T0034: the walk is bounded in both depth and breadth. Without
-            // this a symlink loop or a deep tree spins until the process is
-            // killed, and because this runs on the preset-refresh path the
-            // UI is frozen for as long as it takes. Both bounds report
-            // themselves -- a truncated preset scan that looks like a
-            // complete one is worse than a loud failure, since the user
-            // cannot tell their presets went missing.
+            // T0034: the walk is bounded in depth and breadth, or a symlink loop
+            // spins until the process is killed with the UI frozen. Both bounds
+            // report themselves: a truncated scan that looks complete is worse
+            // than a loud failure.
             std::size_t visited = 0;
             bool depthCapped = false;
             bool breadthCapped = false;
@@ -340,16 +319,13 @@ std::vector<fs::path> listFiles(const fs::path& dir,
                     continue;
                 }
 
-                // relative() can fail on an odd entry; treat that as depth
-                // 0 rather than abandoning the scan, since the increment
-                // below still needs to run.
+                // relative() can fail on an odd entry; treat it as depth 0 rather
+                // than abandoning the scan.
                 std::error_code relEc;
                 const fs::path rel = fs::relative(it->path(), dir, relEc);
-                // Directory levels below `dir`, per the header's contract.
-                // Counting the entry's own name would make a file sitting
-                // directly in `dir` a "level 1" tree, so maxDepth=1 would mean
-                // "top level only" instead of "no subdirectories at all" --
-                // and the two readings disagree by exactly one everywhere.
+                // Directory levels below `dir`. Not counting the entry's own name
+                // is what makes maxDepth=0 mean "no subdirectories at all"
+                // instead of "top level only".
                 int depth = 0;
                 if (!relEc) {
                     for (const auto& part : rel) {
@@ -443,30 +419,16 @@ fs::path uniquePath(const fs::path& desired) {
 std::string sanitizeFilename(const std::string& name) {
     if (name.empty()) return "_";
 
-    // ── Step 1: decode as UTF-8 and normalize to NFC ─────────────────────────
-    // Two measured reasons, both about collisions rather than about exotic
-    // input:
-    //
-    //  * APFS and NTFS both store filenames in a normalized, comparison-
-    //    insensitive form, so a composed title ("café" as U+00E9) and the
-    //    decomposed spelling of the same visible string (U+0065 U+0301) are
-    //    DIFFERENT BYTES but the SAME FILE on those filesystems. Handing the
-    //    filesystem two byte strings that it will consider equal is how one
-    //    silently clobbers the other. Emitting NFC makes the two spellings
-    //    byte-identical before they ever reach the filesystem.
-    //
-    //  * Invalid UTF-8 becomes U+FFFD here rather than surviving to the next
-    //    decode. Measured: two raw invalid bytes become six bytes of
-    //    replacement characters, so a mangled name is repaired instead of
-    //    propagating.
-    //
-    // The length argument is explicit so an embedded NUL is treated as data --
-    // QString(const char*) would stop at it and silently discard the tail.
-    //
-    // This uses Qt's own normalization, not a new dependency: QtCore links ICU
-    // on this machine (verified with otool -L) and falls back to its built-in
-    // tables where ICU is absent, so NFC is available either way and there is
-    // nothing to add to cmake/Dependencies.cmake.
+    // ── Step 1: decode as UTF-8 and normalize to NFC ──
+    // APFS and NTFS store filenames normalized and compare them
+    // case-insensitively, so composed "café" (U+00E9) and decomposed
+    // U+0065 U+0301 are different bytes but the same file: emitting NFC makes
+    // them byte-identical before either reaches the filesystem.
+    // Invalid UTF-8 becomes U+FFFD here (two raw bad bytes -> six bytes), so a
+    // mangled name is repaired rather than propagated.
+    // The explicit length keeps an embedded NUL as data; QString(const char*)
+    // would stop at it. Qt's own normalization needs no new dependency (ICU where
+    // present, built-in tables elsewhere).
     const QString decoded = QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()))
                                     .normalized(QString::NormalizationForm_C);
     const QByteArray normalized = decoded.toUtf8();
@@ -476,10 +438,9 @@ std::string sanitizeFilename(const std::string& name) {
     std::string safe;
     safe.reserve(src.size());
 
-    // Replace every path separator, shell-forbidden character, C0/DEL control,
-    // and dot in a standalone multi-dot path component with one underscore.
-    // Dots inside names and a final extension are preserved; neutralizing the
-    // complete dot component prevents ".." and "...." traversal semantics.
+    // Replace path separators, shell-forbidden characters, C0/DEL controls and a
+    // standalone dot component with one underscore. Dots inside names and a final
+    // extension survive; neutralizing the bare dot kills ".." traversal.
     for (std::size_t i = 0; i < src.size();) {
         const unsigned char c = static_cast<unsigned char>(src[i]);
 
@@ -505,11 +466,9 @@ std::string sanitizeFilename(const std::string& name) {
             continue;
         }
 
-        // NUL is in this set for a reason beyond tidiness: a filename
-        // containing one is a lie, because every POSIX open() stops at the
-        // first NUL and the rest of the string is discarded by the kernel.
-        // Mapping it to '_' keeps the visible length and cannot be silently
-        // truncated into a collision by a later syscall.
+        // NUL included: every POSIX open() stops at the first NUL, so a name
+        // containing one is a lie. Mapping to '_' keeps the visible length and
+        // cannot be silently truncated into a collision.
         if (c <= 0x1F || c == 0x7F || c == '*' || c == '?' || c == '"' ||
             c == '<' || c == '>' || c == '|' || c == ':') {
             safe.push_back('_');
@@ -519,8 +478,7 @@ std::string sanitizeFilename(const std::string& name) {
         ++i;
     }
 
-    // Windows rejects trailing spaces and dots; trimming also handles inputs
-    // made entirely of otherwise-allowed characters.
+    // Windows rejects trailing spaces and dots.
     while (!safe.empty() && (safe.back() == ' ' || safe.back() == '.')) {
         safe.pop_back();
     }
@@ -533,17 +491,11 @@ std::string sanitizeFilename(const std::string& name) {
     std::string stem = (dotPos != std::string::npos) ? safe.substr(0, dotPos) : safe;
     std::string extension = (dotPos != std::string::npos) ? safe.substr(dotPos) : "";
 
-    // ── Step 3: strip trailing spaces/dots from the STEM ─────────────────────
-    // This is the whole reason "CON .mp3" used to survive the reserved-name
-    // check while "CON" did not. Win32 removes trailing spaces and dots from
-    // every path component before it looks at the name, so the stem "CON "
-    // reaches the filesystem as "CON" -- a reserved device name, whatever
-    // extension follows. Trimming only the END OF THE WHOLE STRING cannot see
-    // this, because the trailing character here is '3', not a space.
-    //
-    // Never trim to empty: "..test.." splits to stem "." / ext ".test", and
-    // emptying the stem would silently rewrite that to ".test". A stem that
-    // trims to nothing is kept as it was.
+    // ── Step 3: strip trailing spaces/dots from the STEM ──
+    // Win32 strips them from every component before matching, so the stem "CON "
+    // reaches the filesystem as "CON" — a reserved name whatever the extension.
+    // Trimming only the end of the whole string cannot see that ("CON .mp3").
+    // Never trim to empty: "..test.." has stem ".", which would become ".test".
     {
         std::size_t end = stem.size();
         while (end > 1 && (stem[end - 1] == ' ' || stem[end - 1] == '.')) {
@@ -552,27 +504,20 @@ std::string sanitizeFilename(const std::string& name) {
         stem.resize(end);
     }
 
-    // ── Step 4: byte budget ─────────────────────────────────────────────────
-    // NAME_MAX is 255 BYTES on ext4 and APFS, and 255 UTF-16 code units on
-    // Win32 -- a UTF-8 byte count is never smaller than the UTF-16 length of
-    // the same string, so one budget in bytes is a bound on all three. An
-    // unbounded title (a 300-byte track title is entirely ordinary) produced a
-    // 300-byte name, open() failed with ENAMETOOLONG, and DownloadQueue's
-    // diagnostic said only "warning" with no reason the user could act on.
-    //
-    // An "extension" this long is not an extension, it is a name containing
-    // dots; folding it back into the stem keeps the total in budget without
-    // inventing a rule for splitting it.
+    // ── Step 4: byte budget ──
+    // NAME_MAX is 255 bytes on ext4/APFS and 255 UTF-16 units on Win32; a UTF-8
+    // byte count is never below the UTF-16 length, so one byte budget bounds all
+    // three. A 300-byte title used to fail open() with ENAMETOOLONG.
+    // An "extension" that long is a name containing dots: fold it into the stem.
     if (extension.size() >= maxFilenameBytes) {
         stem += extension;
         extension.clear();
     }
     const std::size_t stemBudget = maxFilenameBytes - extension.size();
 
-    // Truncation happens on the byte string, but never mid-sequence: a partial
-    // UTF-8 sequence is not a shorter name, it is an invalid one, and the very
-    // next decode of it turns it into U+FFFD. `e` therefore only advances by
-    // whole sequences that fit entirely inside the budget.
+    // Truncate on the byte string, never mid-sequence: a partial UTF-8 sequence is
+    // invalid, not shorter, and the next decode turns it into U+FFFD. `e` only
+    // advances by whole sequences inside the budget.
     if (stem.size() > stemBudget) {
         std::size_t e = 0;
         while (e < stemBudget) {
@@ -581,21 +526,18 @@ std::string sanitizeFilename(const std::string& name) {
             e += seq;
         }
         stem.resize(e);
-        // The cut can expose a trailing space or dot, which the whole-string
-        // trim above already dealt with and must therefore be re-applied.
+        // The cut can expose a trailing space or dot; re-apply the trim.
         while (!stem.empty() && (stem.back() == ' ' || stem.back() == '.')) {
             stem.pop_back();
         }
     }
 
-    // ── Step 5: Windows reserved device names, checked LAST ─────────────────
-    // Last, not first, because both earlier steps can create one: truncating
-    // "COM11" to three characters yields "COM1", which is reserved. Checking
-    // before the budget would ship exactly the bug this ordering avoids.
+    // ── Step 5: Windows reserved device names, checked LAST ──
+    // Both earlier steps can create one: truncating "COM11" to three characters
+    // yields the reserved "COM1".
     if (isReservedDeviceStem(stem)) {
         stem.insert(0, "_");
-        // The guard byte is the only reason the result can exceed the budget,
-        // so pay for it here rather than budgeting for it in every name.
+        // The guard byte is the only way past the budget; pay for it here.
         if (stem.size() + extension.size() > maxFilenameBytes) {
             stem.erase(stem.size() - 1);
             while (!stem.empty() && (stem.back() == ' ' || stem.back() == '.')) {
@@ -605,9 +547,8 @@ std::string sanitizeFilename(const std::string& name) {
     }
 
     if (stem.empty()) {
-        // An extension on its own (".mp3") is a valid, non-reserved filename
-        // on all three filesystems; a fully empty result is not, and the
-        // caller concatenates this straight onto a directory.
+        // An extension alone (".mp3") is valid everywhere; empty is not, and the
+        // caller concatenates this onto a directory.
         return extension.empty() ? "_" : extension;
     }
 
@@ -692,7 +633,5 @@ std::optional<Duration> parseDuration(std::string_view str) {
 
 } // namespace vc::file
 
-// Color's hex codec used to live here, which is why this file needed a
-// <regex>, an allocating std::stoi and a second reason to exist. It is now
-// src/util/Color.{hpp,cpp}: see that header for the contract and for the list
-// of call sites still using the legacy Color::fromHex shim.
+// Color's hex codec lives in src/util/Color.{hpp,cpp}: that header carries the
+// contract and the call sites still on the legacy Color::fromHex shim.

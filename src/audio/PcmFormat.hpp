@@ -1,26 +1,14 @@
 #pragma once
-/**
- * @file PcmFormat.hpp
- * @file Purpose: pure, device-free conversion of interleaved PCM into f32.
- *
- * @section Why this exists
- * The conversion used to live inline in AudioEngine::processAudioBuffer, where
- * it had an `if Float / else if Int16` with **no else**: any other sample
- * format fell through and the engine pushed `scratchBuffer_`'s *previous*
- * contents into the visualizer and recorder queues. An Int32 sink therefore
- * produced stale audio and no diagnostic, and the branch could not be tested at
- * all because it needed a live audio device.
- *
- * Everything here is a free function over spans. No Qt object, no device, no
- * logging, and no dependency upward into the QML bridge layer -- which is what
- * makes the unsupported-format contract testable headlessly.
- *
- * @section Contract
- * convertInterleaved() is total: it either writes exactly as many floats as the
- * byte count implies, or it writes nothing and returns the reason. It never
- * partially fills, never truncates, and never falls back to whatever the
- * destination already held.
- */
+// PcmFormat.hpp - pure, device-free conversion of interleaved PCM into f32.
+//
+// The conversion used to be inline in AudioEngine::processAudioBuffer with `if Float /
+// else if Int16` and **no else**: any other format fell through and the engine pushed
+// scratchBuffer_'s *previous* contents into both queues, so an Int32 sink produced stale
+// audio with no diagnostic -- and it could not be tested without a live device.
+//
+// Contract: convertInterleaved() is total -- it writes exactly as many floats as the byte
+// count implies, or writes nothing and returns the reason. It never partially fills, never
+// truncates, and never falls back to whatever the destination already held.
 
 #include "util/Types.hpp"
 
@@ -34,12 +22,9 @@
 
 namespace vc::pcm {
 
-/// Largest interleaved sample count a single conversion accepts.
-///
-/// This is the hard ceiling that used to be AudioEngine::kMaxScratchSamples, a
-/// private constant with a silent `return` when a buffer exceeded it. It lives
-/// here so the boundary is a property of the conversion rather than of the
-/// caller's bookkeeping, and so it can be pinned by a test.
+/// Largest interleaved sample count a single conversion accepts -- the ceiling that used
+/// to be AudioEngine::kMaxScratchSamples, a private constant with a silent `return`. It
+/// lives here so the boundary belongs to the conversion and can be pinned by a test.
 inline constexpr usize kMaxInterleavedSamples = 16384;
 
 /// Smallest conversion window AudioEngine will honour for a configured buffer
@@ -48,14 +33,10 @@ inline constexpr usize kMaxInterleavedSamples = 16384;
 /// states the clamp instead of silently disagreeing with the stored value.
 inline constexpr usize kMinInterleavedSamples = 4096;
 
-/// Exact i16 full-scale -> [-1.0f, 1.0f) scale factor.
-///
-/// A power of two, so `static_cast<f32>(i16) * kInt16Scale` is exact for every
-/// one of the 65536 inputs: the cast is exact (16 significand bits into f32's
-/// 24) and the scaling is exact (no mantissa change, and the smallest result
-/// 2^-15 is comfortably normal). Exposed as a named constant so a test can
-/// assert against it instead of re-deriving the divisor -- the recorder's
-/// centisecond-to-millisecond defect was exactly a re-derived constant.
+/// Exact i16 full-scale -> [-1.0f, 1.0f) factor. A power of two, so the cast and the
+/// scaling are exact for all 65536 inputs (16 significand bits into f32's 24, and the
+/// smallest result 2^-15 is comfortably normal). Named so a test asserts against it rather
+/// than re-deriving the divisor -- the recorder's centisecond defect was exactly that.
 inline constexpr f32 kInt16Scale = 1.0f / 32768.0f;
 
 /// Why a conversion was refused. Every value is a condition the caller could
@@ -107,11 +88,9 @@ struct FormatError {
 [[nodiscard]] usize interleavedSampleCount(usize sourceBytes,
                                            QAudioFormat::SampleFormat sampleFormat) noexcept;
 
-/// The conversion window to use for a requested buffer size, clamped into
-/// [kMinInterleavedSamples, kMaxInterleavedSamples].
-///
-/// A `constexpr` clamp rather than a runtime check so a caller cannot disagree
-/// with this about the window it just resized a buffer to.
+/// Conversion window for a requested buffer size, clamped into
+/// [kMinInterleavedSamples, kMaxInterleavedSamples] at compile time, so a caller cannot
+/// disagree with this about the window it resized a buffer to.
 [[nodiscard]] constexpr usize conversionWindow(usize requestedSamples) noexcept {
     if (requestedSamples < kMinInterleavedSamples) return kMinInterleavedSamples;
     if (requestedSamples > kMaxInterleavedSamples) return kMaxInterleavedSamples;
@@ -120,15 +99,11 @@ struct FormatError {
 
 /// Converts interleaved PCM of `sampleFormat` into `destination`.
 ///
-/// On success `destination[0 .. count)` holds the decoded samples, where
-/// `count == source.size() / bytesPerSample(sampleFormat)`; nothing past `count`
-/// is touched, so a stale value left in the destination can never reach the
-/// queues. An empty source is a success that writes nothing.
-///
-/// @return `std::expected<void, FormatError>`: an error for an unsupported
-///         format, a byte count that is not a whole number of samples, a
-///         destination that is too small, or a sample count above
-///         kMaxInterleavedSamples.
+/// On success `destination[0 .. count)` holds the decoded samples with
+/// `count == source.size() / bytesPerSample(sampleFormat)`; nothing past `count` is
+/// touched, so a stale destination value can never reach the queues. An error is returned
+/// for an unsupported format, a byte count that is not whole samples, a destination that is
+/// too small, or a count above kMaxInterleavedSamples.
 [[nodiscard]] std::expected<void, FormatError>
 convertInterleaved(std::span<const std::byte> source, std::span<f32> destination,
                    QAudioFormat::SampleFormat sampleFormat);

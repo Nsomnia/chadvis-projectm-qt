@@ -1,40 +1,32 @@
+// Mutation-settle toast: one fixed sentence, bottom-centre, overlaying content
+// so it never reflows it. Auto-dismisses after 4 s (success) or 6 s (error,
+// which also carries a Dismiss button).
+//
+// Queueing: at most one toast visible and at most one waiting. A third arrival
+// replaces the waiter, so a batch of mutations cannot flood the screen.
+//
+// Content is plain words only: the same fixed sentences ClipMutationsSection
+// uses, or a bridge error/update string verbatim — never an HTTP status or a
+// verb enum. Call clear() when the route or clipboard context changes so a
+// stale outcome never outlives the view that invoked it.
+
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
 import ChadVis
 
-/**
- * Mutation-settle toast (REACTIVE-GUI-PLAN §6.2, T0359).
- *
- * One fixed sentence at a time, bottom-centre, overlaying content so it
- * never pushes or reflows it. Auto-dismisses after 4 s (success) or
- * 6 s (error, which also carries a Dismiss button).
- *
- * Queueing: at most one toast is visible and at most one waits.
- * A third arrival replaces the waiter — the oldest queued message is
- * dropped, never stacked, so a batch of mutations cannot flood the
- * screen with toasts (plan's intent; a hard cap of one waiter).
- *
- * Content is plain words only: callers pass the same fixed sentences
- * the ClipMutationsSection sheet uses, or a bridge error/update string
- * verbatim. Never pass an HTTP status or a verb enum.
- *
- * Call clear() when the route (or clipboard context) changes so a
- * stale outcome never outlives the view that invoked it.
- */
 Rectangle {
     id: root
 
-    // The sentence currently shown; "" = nothing shown.
+    // The sentence shown; empty means nothing shown
     property string message: ""
     property bool isError: false
     property string actionText: ""
 
     signal actionClicked
 
-    // One waiting message. A new arrival while one is already waiting
-    // replaces it: the older queued message is dropped.
+    // The single waiting message; a newer arrival replaces it
     property string pendingMessage: ""
     property bool pendingIsError: false
     property string pendingActionText: ""
@@ -95,8 +87,8 @@ Rectangle {
         NumberAnimation { duration: Theme.durationNormal; easing.type: Easing.OutCubic }
     }
 
-    // Named so a screen reader announces the outcome. When the toast
-    // has no Dismiss/action button it offers no focusable items at all.
+    // Named so a screen reader announces the outcome. Without a Dismiss button
+    // the toast offers no focusable items at all.
     Accessible.role: Accessible.StaticText
     Accessible.name: message
 

@@ -16,21 +16,12 @@ class SunoLibraryMutations;
 
 namespace qml_bridge {
 
-/// The library-and-playlist mutation surface: one service's lifetime, the
-/// eleven captured verbs, and the routing of a settled result.
-///
-/// It exists so `SunoBridge` keeps one job per feature. The service itself
-/// (`vc::suno::SunoLibraryMutations`) still owns every request body, so this
-/// class cannot drift from the captured wire format — and there is still
-/// exactly one owner of that format.
-///
-/// What this layer adds and nothing else:
-///   * service lifetime, torn down on sign-out;
-///   * routing a settled result to the clip-scoped or playlist-scoped signal;
-///   * turning "nothing is attached" into a sentence instead of silence.
-///
-/// It deliberately does NOT assemble JSON, validate enum members that were never
-/// captured, or write anything to the local database.
+/// The library-and-playlist mutation surface: one service's lifetime, the captured
+/// verbs and the routing of a settled result. `SunoLibraryMutations` still owns
+/// every request body, so the wire format keeps exactly one owner.
+/// This layer adds only: service lifetime (torn down on sign-out), routing a result
+/// to the clip- or playlist-scoped signal, and a sentence where nothing is attached.
+/// It does NOT assemble JSON, validate never-captured enum members, or write the DB.
 class SunoMutationsSection : public QObject {
     Q_OBJECT
 
@@ -38,19 +29,17 @@ public:
     explicit SunoMutationsSection(QObject* parent = nullptr);
     ~SunoMutationsSection() override;
 
-    /// Points the section at a controller and its client. The gate resolver is
-    /// re-pointed rather than re-created: it lives inside `SunoAccountManager`,
-    /// which is replaced on every sign-in, so a pointer captured at construction
-    /// would dangle.
+    /// Point at a controller and its client. The gate resolver is re-pointed, not
+    /// re-created: it lives in `SunoAccountManager`, which is replaced on every
+    /// sign-in, so a construction-time pointer would dangle.
     void attach(vc::suno::SunoController* controller, vc::suno::SunoClient* client);
 
     /// Drops the service: an object that outlives the account must not keep a
     /// resolver pointer into a destroyed `SunoAccountManager`.
     void detach();
 
-    /// The resolver's verdict moved. The availability pair changed; the busy
-    /// flag did not, so `busyChanged` is deliberately not emitted — a NOTIFY
-    /// with no value change would make QML bindings re-read for nothing.
+    /// The resolver's verdict moved: the availability pair changed and busy did
+    /// not, so `busyChanged` is deliberately not emitted.
     void onGatesChanged();
 
     bool available() const;
@@ -80,8 +69,8 @@ signals:
                      const QString& reason);
     void playlistSettled(const QString& playlistId, const QString& verb, const QString& outcome,
                          const QString& reason);
-    /// One `accepted` result: the library must be re-read, because nothing was
-    /// parsed out of the response and nothing was written locally.
+    /// One `accepted` result: re-read the library, since nothing was parsed or
+    /// written locally.
     void libraryRefreshRecommended();
     /// A refusal or rejection that deserves a visible home, or the control
     /// just silently does nothing.

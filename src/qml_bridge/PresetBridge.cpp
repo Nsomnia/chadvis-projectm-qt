@@ -36,14 +36,11 @@ void PresetBridge::attachManager() {
     // hand-off always lands on the GUI thread QML reads from.
     s_manager->setPublishContext(this);
 
-    // The manager's vc::Signal connections are made HERE rather than from
-    // registerBridges(): QML instantiates this singleton lazily, so the
-    // registration call happens before there is a bridge to connect to, and
-    // with nothing connected a finished scan never reaches QML — the list would
-    // stay empty, because main.qml binds the list once at load time, long
-    // before the async startup scan publishes. This is also why the wiring
-    // lives in a guard: connecting twice would emit presetsChanged twice per
-    // publication and double the QVariantList rebuilds.
+    // Connected HERE, not in registerBridges(): QML builds this singleton lazily,
+    // so registration runs before there is a bridge to connect to, and an
+    // unconnected finished scan never reaches QML (main.qml binds the list once at
+    // load, long before the async scan publishes). Hence the guard too: connecting
+    // twice would emit presetsChanged twice per publication.
     auto* self = this;
     s_manager->presetChanged.connect([self](const vc::PresetInfo* p) { self->onPresetChanged(p); });
     s_manager->listChanged.connect([self]() { self->onListChanged(); });
@@ -51,9 +48,8 @@ void PresetBridge::attachManager() {
     // would show its scanning placeholder forever for a scan that already ended.
     s_manager->scanFailed.connect([self](const std::string& /*message*/) { self->onScanFailed(); });
 
-    // A manager that was already scanned before the bridge existed (tests, a
-    // synchronous startup scan) has its list waiting here; otherwise the first
-    // listChanged publication runs the migration.
+    // A manager scanned before this bridge existed (tests, a synchronous startup
+    // scan) has its list waiting; otherwise the first listChanged migrates.
     migrateRatingsOnFirstList();
 }
 
@@ -65,9 +61,8 @@ void PresetBridge::migrateRatingsOnFirstList() {
     ratingsMigrated_ = true;
 
     if (migrateNameKeyedRatings(*presets, vc::RatingManager::instance()) == 0) return;
-    // Persist once so the file is rewritten with path keys. The old name keys
-    // otherwise stay as unreachable entries -- harmless, and still the only copy
-    // of a star whose name is shared by two banks.
+    // Persist once so the file is rewritten with path keys; leftover name keys are
+    // harmless and still the only copy of a star shared between two banks.
     if (auto saved = vc::RatingManager::instance().save(); !saved) {
         LOG_WARN("PresetBridge: could not persist migrated ratings: {}", saved.error().message);
     }
@@ -83,9 +78,8 @@ void PresetBridge::setPresetManager(vc::PresetManager* manager) {
 QVariantList PresetBridge::presets() const {
     if (!s_manager) return {};
 
-    // One shared handle for the whole loop: it pins the generation the pointers
-    // below point into, so a rescan publishing a new generation mid-build can
-    // never dangle them (and no lock is held while the QVariantMaps are built).
+    // One handle for the whole loop pins the generation the pointers point into, so
+    // a mid-build rescan cannot dangle them (and no lock is held while building).
     const vc::PresetManager::Snapshot generation = s_manager->allPresets();
 
     QVariantList result;
@@ -211,12 +205,10 @@ QVariantList PresetBridge::filteredPresets() const {
 QVariantList PresetBridge::toVariantList(const vc::PresetManager::PresetView& view) const {
     QVariantList result;
     result.reserve(static_cast<qsizetype>(view.items.size()));
-    // Every item of a PresetView borrows from view.generation's own storage —
-    // that is the documented PresetView contract — so the full-list index is
-    // pointer arithmetic within one array, the same pointer-to-index idiom
-    // PresetManager::selectRandom() already uses. It is deliberately NOT the
-    // visible row position: search and category filters reorder and drop rows,
-    // while every QML-facing index slot addresses the full generation.
+    // Every PresetView item borrows from view.generation's storage, so the index is
+    // pointer arithmetic within one array (as selectRandom() does). It is NOT the
+    // visible row: filters reorder and drop rows, while QML index slots address the
+    // full generation.
     const auto* const base = view.generation->data();
     for (const auto* preset : view.items) {
         result.append(presetToVariant(*preset, static_cast<int>(preset - base)));
@@ -227,13 +219,10 @@ QVariantList PresetBridge::toVariantList(const vc::PresetManager::PresetView& vi
 void PresetBridge::rescan() {
     if (!s_manager) return;
 
-    // Off-thread. The directory walk is thousands of stat() calls on a real
-    // library, far too slow for the GUI thread that invoked us, so it runs on
-    // the manager's scan worker and the finished list is published back here as
-    // one listChanged. A request that arrives while a scan is in flight is
-    // coalesced into a single follow-up, so holding down the rescan button
-    // cannot queue a pile of walks or multiply the QVariantList rebuilds that
-    // presetsChanged triggers.
+    // Off-thread: thousands of stat() calls, far too slow for the calling GUI
+    // thread. The walk runs on the manager's worker and publishes one listChanged.
+    // Requests during a scan coalesce into a single follow-up, so holding the rescan
+    // button cannot queue walks or multiply the QVariantList rebuilds.
     s_manager->rescanAsync();
     // A queued scan is in flight now, before the finished list lands: fold the
     // flag so the panel shows the scanning placeholder, not the empty one.
@@ -250,16 +239,16 @@ void PresetBridge::setFolder(const QString& path) {
     const vc::fs::path dir(path.toStdString());
     std::error_code ec;
     if (!vc::fs::is_directory(dir, ec)) {
-        // The only producer is a FolderDialog, which can only hand back a real
-        // directory, so this is a programmatic caller or a stale dialog value.
-        // Refusing keeps the previous library instead of blanking it.
+        // Only a FolderDialog produces this and it always yields a real directory,
+        // so this is a programmatic caller or a stale value. Refuse: keep the
+        // previous library instead of blanking it.
         LOG_WARN("PresetBridge: refused preset folder '{}' (not a directory)", path.toStdString());
         return;
     }
 
     if (dir == vc::fs::path(folder().toStdString())) {
-        // Re-picking the current folder means "scan it again", which is what the
-        // Rescan button does -- no config write, no auto-save churn.
+        // Re-picking the current folder means "scan again": no config write, no
+        // autosave churn.
         s_manager->rescanAsync();
         emit scanningChanged();
         return;
@@ -282,8 +271,8 @@ void PresetBridge::onPresetChanged(const vc::PresetInfo* preset) {
 
 void PresetBridge::onListChanged() {
     migrateRatingsOnFirstList();
-    // The in-flight scan landed (or a follow-up is already queued, in which
-    // case the live flag still reads true): fold the flag, then the list.
+    // The scan landed (or a follow-up is queued, leaving the live flag true): fold
+    // the flag, then the list.
     emit scanningChanged();
     emit presetsChanged();
 }

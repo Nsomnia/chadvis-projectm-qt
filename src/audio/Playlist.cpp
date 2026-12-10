@@ -22,11 +22,10 @@ std::mt19937::result_type freshSeed() {
     return device();
 }
 
-// ── #EXTINF ────────────────────────────────────────────────────────────
-// The fields saveM3U writes and loadM3U used to discard. `#EXTINF:<seconds>,
-// <artist> - <title>` is the shape saveM3U has always emitted, which is the
-// standard extended-M3U form, so an M3U written by any other player is read
-// back too rather than merely our own files.
+// ── #EXTINF ──
+// The fields saveM3U writes and loadM3U used to discard.
+// `#EXTINF:<seconds>,<artist> - <title>` is standard extended-M3U, so another player's
+// file reads back too, not merely our own.
 struct ExtInf {
     i64 durationMs{0};
     std::string artist;
@@ -41,18 +40,13 @@ ExtInf parseExtInf(std::string_view payload) {
         return info;
     }
 
-    // Duration is seconds in the standard form, and written that way by
-    // saveM3U. Parsed digit-by-digit rather than with std::stoi for the same
-    // reason Color stopped using it: no allocation, no throw, and a
-    // hand-edited file with "-5" or "1e3" yields 0 instead of an exception.
-    //
-    // The accumulator is seconds and is multiplied by 1000 once at the end.
-    // Accumulating milliseconds per digit (`ms = ms * 1000 + d`) is wrong and
-    // was wrong on the first draft of this: "#EXTINF:212" came back as
-    // 2001002000 ms, which is 23 days. The bound stops a hand-edited file full
-    // of digits from overflowing the multiply -- 10^16 seconds is already
-    // longer than any recording, and past that a value of 0 is more honest than
-    // a wrapped one.
+    // Seconds in the standard form, parsed digit by digit rather than with std::stoi:
+    // no allocation, no throw, and a hand-edited "-5" or "1e3" yields 0 instead of an
+    // exception. The accumulator is seconds and is multiplied by 1000 once at the end --
+    // accumulating milliseconds per digit (`ms = ms * 1000 + d`) turned "#EXTINF:212"
+    // into 2001002000 ms (23 days) on the first draft. The bound stops a digit-filled
+    // file overflowing the multiply: 10^16 s already exceeds any recording, and 0 is
+    // more honest than a wrapped value.
     i64 seconds = 0;
     for (std::size_t i = 0; i < comma; ++i) {
         const char c = payload[i];
@@ -63,14 +57,10 @@ ExtInf parseExtInf(std::string_view payload) {
     info.durationMs = seconds * 1000;
 
     std::string_view rest = payload.substr(comma + 1);
-    // Split on the FIRST " - ", which is the form saveM3U writes:
-    // `displayArtist() + " - " + displayTitle()`.
-    //
-    // Splitting on the last one is superficially tidier and measurably wrong:
-    // for "#EXTINF:5,A - B - C" it yields artist "A - B", because a track titled
-    // "B - C" then swallows "A - " into its artist. An artist containing " - "
-    // does not happen in music metadata; a title containing it happens
-    // constantly ("Song - Part 1"). First occurrence it is.
+    // Split on the FIRST " - ", the form saveM3U writes (displayArtist + " - " +
+    // displayTitle). Splitting on the last is measurably wrong: "#EXTINF:5,A - B - C"
+    // yields artist "A - B" because a track titled "B - C" swallows "A - ". An artist
+    // containing " - " does not happen in music metadata; a title containing it does.
     const std::size_t sep = rest.find(" - ");
     if (sep == std::string_view::npos) {
         info.title = std::string(rest);
@@ -102,13 +92,11 @@ ExtInf parseExtInf(std::string_view payload) {
 
 /// Diagnostics only: does this line look like a URL rather than a path?
 ///
-/// This NEVER sets PlaylistItem::url and NEVER sets PlaylistItem::isRemote. It
-/// exists for one reason: without it, a refused remote entry is reported as
-/// "File not found: https:/evil.example/x.mp3" (note the collapsed "//" — the
-/// path branch mangles it), which reads like a missing file rather than a
-/// refusal by design. Do not let this predicate grow into a classifier; the
-/// security property is that loadM3U has no remote branch at all, so there is
-/// nothing for a classification to feed.
+/// This NEVER sets PlaylistItem::url or isRemote. It exists so a refused remote entry is
+/// not reported as "File not found: https:/evil.example/x.mp3" (the path branch collapses
+/// the "//"), which reads as a missing file rather than a refusal by design. Do not let it
+/// grow into a classifier: the security property is that loadM3U has no remote branch at
+/// all, so there is nothing for a classification to feed.
 bool looksLikeRemoteReference(const std::string& line) {
     return line.starts_with("http://") || line.starts_with("https://") ||
            line.starts_with("ftp://") || line.starts_with("file://") ||
@@ -179,11 +167,10 @@ void Playlist::addFile(const fs::path& path) {
     items_.push_back(std::move(item));
     
     if (shuffle_) {
-        // Appended, like addUrl, and deliberately not spliced into a random
-        // position: shufflePosition_ indexes the entry currently playing, so
-        // moving entries underneath it would desynchronise the traversal from
-        // the selection and let a pass visit one track twice while skipping
-        // another. A new track simply plays later in the current pass.
+        // Appended like addUrl, never spliced into a random position: shufflePosition_
+        // indexes the entry currently playing, so moving entries under it would
+        // desynchronise the traversal from the selection -- a pass could visit one track
+        // twice and skip another. A new track simply plays later in the current pass.
         shuffleOrder_.push_back(index);
     }
     
@@ -400,12 +387,10 @@ std::optional<usize> Playlist::peekNextIndex() const {
         if (nextPos < shuffleOrder_.size()) {
             return shuffleOrder_[nextPos];
         }
-        // next() under Repeat::All wraps by REGENERATING the permutation and
-        // taking its new first entry, so the concrete track is unknowable
-        // here without performing the very mutation a peek must not perform.
-        // Refusing rather than guessing is the whole point: the engine swaps
-        // players onto whatever was pre-loaded, so a guess plays the wrong
-        // track while a refusal only costs a decoder warm-up.
+        // next() under Repeat::All wraps by REGENERATING the permutation and taking its
+        // new first entry, so the concrete track is unknowable without performing the
+        // mutation a peek must not perform. Refusing beats guessing: the engine swaps onto
+        // whatever was pre-loaded, so a guess plays the wrong track.
         return std::nullopt;
     }
 
@@ -579,12 +564,11 @@ Result<void> Playlist::saveM3U(const fs::path& path) const {
         file << "#EXTINF:" << item.metadata.duration.count() / 1000 
              << "," << item.metadata.displayArtist() << " - " << item.metadata.displayTitle() << "\n";
         if (item.isRemote) {
-            // Deliberately still written even though loadM3U refuses to read it
-            // back. Dropping it here would make the loss silent and
-            // unrecoverable; keeping it means a session file that lists remote
-            // entries is an honest record of a queue that had them, and the
-            // refusal is logged at load time with a reason. Remote tracks still
-            // reach the queue through DownloadQueue, which validates the host.
+            // Written even though loadM3U refuses to read it back: dropping it would make
+            // the loss silent and unrecoverable, while keeping it makes a session file an
+            // honest record of a queue that had remote entries, with the refusal logged at
+            // load time. Remote tracks reach the queue through DownloadQueue, which
+            // validates the host.
             file << item.url << "\n";
         } else {
             file << item.path.string() << "\n";
@@ -631,38 +615,27 @@ Result<void> Playlist::loadM3U(const fs::path& path) {
             continue;
         }
 
-        // ── Every remaining line is a FILESYSTEM PATH. There is no remote
-        // branch, and that is the fix rather than a simplification of one.
+        // ── Every remaining line is a FILESYSTEM PATH ──
+        // No remote branch, and that is the fix rather than a simplification. The previous
+        // code classified by prefix and, for anything starting "http", built an item with
+        // isRemote = true; the traversal guard applied only to the other branch, so a URL
+        // from any .m3u reached QMediaPlayer::setSource verbatim. `http://169.254.169.254/
+        // latest/meta-data/` therefore became a track, and the client fetched the
+        // cloud-metadata endpoint for whoever wrote the file -- a local-file-open SSRF
+        // primitive reachable by writing a text file.
         //
-        // The previous code classified a line by prefix and, for anything
-        // starting "http", built a PlaylistItem with isRemote = true. The
-        // traversal guard below applied only to the other branch, so a URL from
-        // any .m3u -- a download, a shared drive, a forum post -- reached
-        // AudioEngine::loadCurrentTrack and then QMediaPlayer::setSource
-        // verbatim. `http://169.254.169.254/latest/meta-data/` therefore became
-        // a track, and the client fetched the cloud-metadata endpoint on behalf
-        // of whoever wrote the file. A local-file-open SSRF primitive, reachable
-        // by writing a text file.
-        //
-        // Legitimate remote tracks never came through here: DownloadQueue
-        // fetches them and adds local paths. A remote .m3u is refused rather
-        // than honoured; if one is ever wanted it must go through the same
-        // captured-host allowlist as every other outbound request
-        // (AuthHeaders.cpp / DownloadQueue.cpp apply ManualRedirectPolicy and
-        // an exact-origin check), not through a playlist loader.
-        //
-        // A URL line is not special-cased to be skipped -- it simply is not a
-        // path, so the existence check below refuses it, exactly as it refuses
-        // a filename that is not there.
+        // Legitimate remote tracks never came through here: DownloadQueue fetches them and
+        // adds local paths. A remote .m3u is refused rather than honoured; if that is ever
+        // wanted it must go through the same captured-host allowlist as every other
+        // outbound request, not through a playlist loader. A URL line is not special-cased
+        // to be skipped -- it is simply not a path, so the existence check refuses it.
         PlaylistItem item;
         fs::path filePath(line);
-        // The traversal check is about how the ENTRY WAS WRITTEN, not where it
-        // finally resolves. It used to canonicalise every line and then require
-        // the result to sit under the playlist's own directory -- which rejects
-        // the app's own `last_session.m3u` (written to the config directory,
-        // pointing at ~/Music) on every launch. A guard that refuses the normal
-        // case protects nothing and hides the real regression behind a warning.
-        // An absolute entry cannot climb: it names one exact file.
+        // About how the ENTRY WAS WRITTEN, not where it resolves. It used to canonicalise
+        // every line and require the result under the playlist's own directory, which
+        // rejects the app's own last_session.m3u (config directory, pointing at ~/Music)
+        // on every launch -- a guard that refuses the normal case protects nothing. An
+        // absolute entry cannot climb: it names one exact file.
         const bool relativeEntry = !filePath.is_absolute();
         if (relativeEntry) {
             filePath = path.parent_path() / filePath;
@@ -702,17 +675,14 @@ Result<void> Playlist::loadM3U(const fs::path& path) {
         auto metaResult = MetadataReader::read(resolved);
         if (metaResult) {
             item.metadata = std::move(metaResult).value();
-            // #EXTINF fills the gaps the file's own tags leave, and never
-            // overrides them: the file is the fresher record of what it is.
+            // #EXTINF fills the gaps the file's own tags leave and never overrides them.
             //
-            // Deliberately keyed on BLANK FIELDS rather than on read failure,
-            // and that is a measurement rather than a preference. TagLib 2.3.2
-            // returns a *successful* read for a .mp3 whose contents are nine
-            // bytes of non-audio, with the title backfilled from the filename
-            // stem (MediaMetadata.cpp:89-92), an empty artist and a zero
-            // duration. A fallback keyed on failure would have been dead code,
-            // and the two fields a user actually notices going missing across a
-            // session restore are exactly the two a tag leaves blank.
+            // Keyed on BLANK FIELDS rather than read failure, by measurement: TagLib 2.3.2
+            // returns a *successful* read for a .mp3 holding nine bytes of non-audio, with
+            // the title backfilled from the filename stem, an empty artist and zero
+            // duration. A fallback keyed on failure would be dead code, and the two fields
+            // a user notices missing across a session restore are exactly the ones a tag
+            // leaves blank.
             if (pendingExtInf) {
                 if (item.metadata.artist.empty()) {
                     item.metadata.artist = pendingExtInf->artist;
@@ -747,13 +717,11 @@ Result<void> Playlist::loadM3U(const fs::path& path) {
             regenerateShuffleOrder();
         }
 
-        // Appending cannot change the selection, so currentChanged stays silent.
-        // This is the same rule addFile()/addUrl() follow, and it is also why a
-        // restored session has no current track: selecting index 0 here would
-        // mean AudioEngine::loadCurrentTrack fires on a playlist that the user
-        // never asked to play, on the next event loop turn. If a restore should
-        // select without playing, that is a decision for the caller that owns
-        // the policy, not a side effect of reading a file.
+        // Appending cannot change the selection, so currentChanged stays silent -- the
+        // same rule addFile()/addUrl() follow, and why a restored session has no current
+        // track: selecting index 0 would make AudioEngine::loadCurrentTrack fire on a
+        // playlist the user never asked to play. If a restore should select without
+        // playing, that policy belongs to the caller, not to reading a file.
         changed.emitSignal();
         LOG_INFO("Playlist: Loaded {} items from M3U", newItems.size());
     }

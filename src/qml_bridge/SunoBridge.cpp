@@ -56,47 +56,28 @@ SunoBridge::~SunoBridge() {
 
 namespace {
 
-/// The catalogued surfaces THIS BUILD actually implements — the only place that
-/// fact lives.
-///
-/// Without it every gate resolves `LocallyDisabled`, because the resolver's switch
-/// table starts all-off and nothing ever set one. That made a diagnostics panel
-/// claim the Library — which plainly works — was "switched off in this build",
-/// which is false. The switch now encodes "there is an implementation behind
-/// this", so the catalogued-but-unbuilt majority reads as missing code rather
-/// than as a forgotten toggle.
-///
-/// Each entry names a service that genuinely exists and is reached:
-///   Library        SunoLibraryManager      (POST /api/feed/v3 paging)
-///   Explore        SunoExploreService      (/api/unified/explore)
-///   Notifications  SunoNotificationService (list, badge, mark-read)
-///   Upload         SunoAudioUploadService  (3-step audio upload)
-///   Billing        /api/billing/info/      (credits + plan, read-only)
-///   AccountProfile /api/session/ user object
-///   MediaDelivery  SunoDownloader + DownloadQueue
-///
-/// Deliberately NOT enabled, because no call site exists: Generation, Playlists,
-/// Projects, CustomModels, Contests, Styles, LyricsCowrite, VideoGeneration,
-/// Stems, Sharing, ClipRelations, Rights, AppChrome, MusicPlayer. Their route
-/// constants exist and several are `[T1]`, which is not the same as having code
-/// — see the three-layer reachability rule in TODO.md.
+/// The catalogued surfaces THIS BUILD implements — the only place that fact lives.
+/// The resolver's switch table starts all-off, so without this every gate answers
+/// `LocallyDisabled`, including the Library, which plainly works.
+/// Reached, therefore enabled: Library (feed/v3 paging), Explore (unified/explore),
+/// Notifications, Upload (3-step), Billing (read-only), AccountProfile (/api/session/),
+/// MediaDelivery (SunoDownloader + DownloadQueue), Playlists (reads), Generation
+/// (submit + poll) and Sharing (mutation verbs).
+/// NOT enabled, because no call site exists: Projects, CustomModels, Contests, Styles,
+/// LyricsCowrite, VideoGeneration, Stems, ClipRelations, Rights, AppChrome,
+/// MusicPlayer. `[T1]` route constants are not code.
 constexpr vc::suno::FeatureGate kGatesImplementedByThisBuild[]{
         vc::suno::FeatureGate::Library,       vc::suno::FeatureGate::Explore,
         vc::suno::FeatureGate::Notifications, vc::suno::FeatureGate::Upload,
         vc::suno::FeatureGate::Billing,       vc::suno::FeatureGate::AccountProfile,
         vc::suno::FeatureGate::MediaDelivery,
-        // The read side (list + one playlist's clips) is a real call site now;
-        // the write verbs stay refused by SunoLibraryMutations / T0011.
+        // Read side is a real call site; the write verbs stay refused by
+        // SunoLibraryMutations / T0011.
         vc::suno::FeatureGate::Playlists,
-        // Submits through /generate/v2-web/ and polls the batch back. One real
-        // gauntlet remains and it is not code: this account's preflight answers
-        // `required: true`, so a token from a solved challenge is the difference
-        // between a working submit and the refusal the UI names.
+        // Submits and polls; the remaining gauntlet is the account's
+        // `required: true` captcha preflight, not code.
         vc::suno::FeatureGate::Generation,
-        // The mutation surface's own gates: the clip verbs are Sharing and
-        // Library reads, and the playlist verbs are Playlists. Both now have call
-        // sites, so the resolver must stop answering `LocallyDisabled` for them
-        // or every write refuses for a reason that is not true.
+        // The mutation verbs are Sharing, plus the Playlists reads above.
         vc::suno::FeatureGate::Sharing};
 
 QString generationUnavailableMessage() {
@@ -254,10 +235,9 @@ void SunoBridge::setSunoController(vc::suno::SunoController* controller) {
             bridgeInstance->destroyPlaylistService();
             bridgeInstance->destroyGenerationService();
             bridgeInstance->destroyClipDetailService();
-            // The downloader is a child of the outgoing controller, and
-            // disconnecting the controller does not reach its children's
-            // signals, so the section drops the borrow explicitly. The next
-            // attach() resolves the new controller's own downloader.
+            // The downloader is a child of the outgoing controller and
+            // disconnecting it does not reach its children, so drop the borrow;
+            // the next attach() resolves the new one.
             if (bridgeInstance->downloads_) {
                 bridgeInstance->downloads_->detach();
             }
@@ -318,19 +298,14 @@ void SunoBridge::wireControllerSignals() {
     ensureNotificationService();
     ensureExploreService();
     ensureAudioUploadService();
-    // The section owns the mutation service. Attaching re-points the gate
-    // resolver rather than constructing a new service: the resolver lives inside
-    // SunoAccountManager, which is replaced on every sign-in, so a pointer
-    // captured at construction would dangle. Called here because this function
-    // runs whenever the controller is attached, which is exactly when the
-    // account manager may have been swapped.
+    // Attaching re-points the gate resolver instead of building a new service:
+    // the resolver lives inside SunoAccountManager, which is replaced on every
+    // sign-in, so a pointer captured at construction would dangle.
     if (mutations_) {
         mutations_->attach(s_controller, s_client);
     }
-    // Resolved rather than constructed: the downloader (and its one
-    // DownloadQueue) belongs to the controller, so this only wires the
-    // saved-file signal. Fails closed to a null borrow if it is ever absent.
-    // The section owns the downloader borrow and the download-state handling.
+    // The downloader belongs to the controller; this only wires its saved-file
+    // signal and fails closed to a null borrow.
     if (downloads_) {
         downloads_->attach(s_controller);
     }
@@ -373,8 +348,8 @@ void SunoBridge::wireControllerSignals() {
                     }
                     emit bridgeInstance->authenticationChanged();
                 });
-        // Custom Signal<> for generic errors: queued clear so it
-        // arrives on the bridge's thread even if emitted off-thread.
+        // Custom Signal<> for generic errors: queued clear so it arrives on the
+        // bridge's thread even if emitted off-thread.
         clientErrorConnectionId_ =
                 s_client->errorOccurred.connect([bridgeInstance](const std::string& err) {
                     QMetaObject::invokeMethod(
@@ -387,8 +362,8 @@ void SunoBridge::wireControllerSignals() {
     }
 
     if (auto* coordinator = s_controller->authCoordinator()) {
-        // AuthCoordinator owns the canonical state strings.  The bridge
-        // mirrors its signals without introducing a second auth state machine.
+        // AuthCoordinator owns the canonical state strings; the bridge mirrors
+        // them rather than running a second auth state machine.
         connect(coordinator, &vc::suno::auth::AuthCoordinator::stateChanged, bridgeInstance,
                 [bridgeInstance](const QString&) {
                     emit bridgeInstance->googleLoginStateChanged();
@@ -408,11 +383,8 @@ void SunoBridge::wireControllerSignals() {
                     bridgeInstance->updateModelCatalog();
                     emit bridgeInstance->accountInfoChanged();
                 });
-        // The catalogue comes from `/api/billing/info/`, so a billing-only
-        // refresh (which happens after a generation) also changes it. This is the
-        // honest signal for that: `accountInfoReady` means the user object, and
-        // emitting it from the billing path would make a billing refresh
-        // masquerade as an account refresh.
+        // The catalogue comes from `/api/billing/info/`, so a billing-only refresh
+        // changes it too; `accountInfoReady` means the user object.
         connect(am, &vc::suno::SunoAccountManager::billingInfoReady, bridgeInstance,
                 [bridgeInstance]() {
                     bridgeInstance->updateModelCatalog();
@@ -422,64 +394,32 @@ void SunoBridge::wireControllerSignals() {
                 [bridgeInstance](const QString& message) {
                     bridgeInstance->setErrorMessage(message);
                 });
-        // The generation gate's verdict and reason both move when the server flag
-        // map changes, so both properties notify from this one signal. Without it
-        // the properties would be correct but never re-read — the same
-        // invisibility the old CONSTANT declaration had.
+        // Gate verdict and reason both move with the server flag map, so both
+        // properties notify here; without it they are correct but never re-read.
         connect(am, &vc::suno::SunoAccountManager::gatesChanged, bridgeInstance,
                 [bridgeInstance]() {
                     emit bridgeInstance->generationAvailableChanged();
                     emit bridgeInstance->gateStatusesChanged();
-                    // The mutation surface consults the same resolver, so its
-                    // availability moves on the same signal. Without this the
-                    // property would be correct but never re-read by a QML
-                    // binding — the same invisibility the old CONSTANT
-                    // declaration had.
+                    // Same resolver, same signal: the mutation surface follows.
                     if (bridgeInstance->mutations_) {
                         bridgeInstance->mutations_->onGatesChanged();
                     }
                 });
 
-        // Declare, once, which catalogued surfaces THIS BUILD actually
-        // implements. This is the only place that fact lives.
-        //
-        // Without it every gate resolves `LocallyDisabled`, because the resolver's
-        // switch table starts all-off and nothing ever set one. That produced a
-        // panel claiming the Library — which plainly works — was "switched off in
-        // this build", which is false. The switch now means "there is an
-        // implementation behind this", so the catalogued-but-unbuilt majority
-        // reads as missing code rather than as a forgotten toggle.
-        //
-        // Each entry below names a service that genuinely exists and is reached:
-        //   Library        SunoLibraryManager   (POST /api/feed/v3 paging)
-        //   Explore        SunoExploreService   (/api/unified/explore)
-        //   Notifications  SunoNotificationService (list, badge, mark-read)
-        //   Upload         SunoAudioUploadService (3-step audio upload)
-        //   Billing        /api/billing/info/   (credits + plan, read-only)
-        //   AccountProfile /api/session/ user object
-        //   MediaDownload  SunoDownloader + DownloadQueue
-        //
-        // Deliberately NOT enabled, because no call site exists: Generation,
-        // Playlists, Projects, CustomModels, Contests, Styles, LyricsCowrite,
-        // VideoGeneration, Stems, Sharing, ClipRelations, Rights, AppChrome,
-        // MusicPlayer. Their route constants exist and several are `[T1]`, which
-        // is not the same as having code — see the three-layer reachability rule.
+        // Declare, once, which catalogued surfaces this build implements
+        // (`kGatesImplementedByThisBuild` says why that is load-bearing).
         for (const vc::suno::FeatureGate gate : kGatesImplementedByThisBuild) {
-            // [[nodiscard]]: a refused enable must not be silent. It would mean
-            // this build implements the surface but the catalog's evidence floor
-            // or an exclusion contradicts that, which is a real inconsistency.
+            // A refused enable means the catalog's evidence floor contradicts a
+            // real call site, so it must not be silent.
             if (!am->gates().setLocallyEnabled(gate, true)) {
                 LOG_WARN("SunoBridge: gate {} is implemented here but the resolver "
                          "refused to enable it; the catalog and the call sites disagree",
                          vc::suno::toString(gate));
             }
         }
-        // `setLocallyEnabled` only writes the resolver's table — it emits
-        // nothing, and `GateResolver` is not a QObject, so no signal can carry
-        // this change. The section therefore has to be told at the one moment
-        // the answer became true; `attach()` above re-points the resolver but
-        // does not retry the enable, which is what left the surface dark for the
-        // whole session on a cold start.
+        // `setLocallyEnabled` writes the table but emits nothing (GateResolver is
+        // not a QObject), so the section must be told here; `attach()` re-points
+        // the resolver but does not retry the enable.
         if (bridgeInstance->mutations_) {
             bridgeInstance->mutations_->onGatesChanged();
         }
@@ -523,17 +463,8 @@ QVariantList SunoBridge::chatHistory() const { return chatHistory_; }
 QVariantList SunoBridge::models() const { return modelCatalog_; }
 
 bool SunoBridge::generationAvailable() const {
-    // Was `return false` — unconditional, with no reason anywhere. That made it
-    // a well-built door to nowhere: SunoPanel.qml renders a real model dropdown
-    // and a permanently disabled Generate button, and nothing in the tree could
-    // say why. It is now a real verdict from the gate resolver.
-    //
-    // Default-off is still the correct shipped answer, and now for a reason a
-    // user can be shown: generation is gated on an explicit client switch that
-    // stays closed pending a human decision on the captcha. The difference is
-    // that this can now become `true` when that decision is made, and
-    // `generationUnavailableReason()` can say which of the six resolution steps
-    // is actually holding it.
+    // Default-off pending a human decision on the captcha, but a real verdict: the
+    // gate resolver says which of the six steps holds it.
     if (!s_controller) {
         return false;
     }
@@ -574,10 +505,8 @@ QVariantList SunoBridge::gateStatuses() const {
         row.insert(QStringLiteral("available"), verdict.status == vc::suno::GateStatus::Available);
         row.insert(QStringLiteral("reason"), verdict.reason);
 
-        // The catalog row supplies the human-facing metadata. A verdict whose
-        // gate has no catalog entry is reported as EvidenceBlocked by the
-        // resolver, and `findFeature` returning null here is handled rather than
-        // dereferenced — the row is still emitted, just without a title.
+        // Catalog row supplies the human-facing metadata. A gate with no catalog
+        // entry yields no title; the row is still emitted.
         if (const vc::suno::FeatureDefinition* def = vc::suno::findFeature(verdict.gate)) {
             row.insert(QStringLiteral("title"), QString::fromStdString(std::string(def->title)));
             row.insert(QStringLiteral("area"), QString::fromStdString(std::string(def->area)));
@@ -680,8 +609,8 @@ void SunoBridge::submitGeneration(const QString& prompt, const QString& tags,
     pendingInstrumental_ = instrumental;
     pendingCaptchaToken_ = captchaToken;
     setGenerationError({});
-    // Always preflight: `required` is what decides whether the submit may carry
-    // no token, and it can change between sessions.
+    // Always preflight: `required` decides whether the submit may carry no token
+    // and it changes between sessions.
     generationService_->checkCaptcha();
 }
 
@@ -797,8 +726,7 @@ void SunoBridge::onLibraryUpdated() {
                         .value_or(QString());
         map["model_name"] = QString::fromStdString(clip.model_name);
         map["major_model_version"] = QString::fromStdString(clip.major_model_version);
-        // Visibility as the feed reports it, so the mutation surface
-        // can seed its toggle from fact instead of guessing.
+        // Visibility as the feed reports it, so a toggle seeds from fact.
         map["is_public"] = clip.is_public;
         map["created_at"] = QString::fromStdString(clip.created_at);
         map["play_count"] = static_cast<int>(clip.play_count);
@@ -816,7 +744,6 @@ void SunoBridge::onLibraryUpdated() {
         allClips_.append(map);
     }
 
-    // Update pagination state from library manager
     if (auto* lm = s_controller->libraryManager()) {
         const bool hadMore = hasMorePages_;
         hasMorePages_ = lm->hasMorePages();
@@ -831,16 +758,15 @@ void SunoBridge::onLibraryUpdated() {
     }
 
     updateFilteredClips();
-    // Keep spinner active while auto-pagination is still fetching.
-    // Full sync drives multiple feed/v3 pages; loading clears only when
-    // the library manager reports exhaustion.
+    // Keep the spinner up while auto-pagination is still fetching; loading clears
+    // only when the library manager reports exhaustion.
     if (!hasMorePages_) {
         loading_ = false;
         emit loadingChanged();
         stopLoadingWatchdog();
     } else {
-        // Still more pages — keep loading true and refresh watchdog for
-        // the next auto-page (rate-limited ~1 Hz).
+        // More pages: keep loading true and renew the watchdog for the next
+        // auto-page (rate-limited ~1 Hz).
         if (!loading_) {
             loading_ = true;
             emit loadingChanged();
@@ -889,10 +815,8 @@ bool SunoBridge::googleLoginAvailable() const {
 }
 
 void SunoBridge::beginGoogleSignIn() {
-    // T0181: opens the system browser on Suno's sign-in page. The OAuth
-    // exchange is server-side (Clerk owns the redirect_uri), so there is
-    // nothing here to wait for -- the browser is the whole flow, and the
-    // credential comes back through the paste field.
+    // T0181: opens the system browser (Clerk owns the redirect_uri), so there is
+    // nothing to wait for here; the credential returns through the paste field.
     if (!s_controller) return;
     if (auto* coordinator = s_controller->authCoordinator()) {
         QString safeError;
@@ -903,11 +827,9 @@ void SunoBridge::beginGoogleSignIn() {
 }
 
 void SunoBridge::importSessionFromBrowser() {
-    // T0199. The complement to beginGoogleSignIn(): the browser half opens the
-    // page, this half collects the credential that already lives there. It is
-    // a QML-invokable because the user has to press the button -- reading a
-    // browser's Safe Storage secret prompts macOS for consent, and that prompt
-    // is the feature, not a friction to automate away.
+    // T0199: collects the credential the browser half already holds. QML-invokable
+    // because reading browser Safe Storage prompts macOS for consent — that
+    // prompt is the feature, not friction to automate away.
     if (!s_controller) return;
     if (auto* coordinator = s_controller->authCoordinator()) {
         QString safeError;
@@ -923,14 +845,11 @@ QString SunoBridge::sunoMcpSignInError() const { return sunoMcpSignInError_; }
 
 void SunoBridge::beginSunoMcpSignIn()
 {
-    // T0356(a): Suno's OWN OAuth 2.0 server, the lane api.suno.com/mcp
-    // advertises. Different from beginGoogleSignIn() above: there the exchange
-    // is Clerk's and no code ever returns to this process; here we register a
-    // loopback client, catch the code ourselves, and end up holding a token
-    // set. The token is for the MCP resource, NOT the studio-api bearer
-    // (`suno/default`), so it is stored under its own key and does not touch
-    // SunoClient's credential — proving it can replace `__session` is still
-    // T0356(b), one authorized read away.
+    // T0356(a): Suno's own OAuth 2.0 server, the lane api.suno.com/mcp advertises.
+    // Unlike beginGoogleSignIn() above, this registers a loopback client and catches
+    // the code itself. The resulting token is for the MCP resource, not the
+    // studio-api bearer, so it lives under its own key; whether it can replace
+    // `__session` is still T0356(b).
     if (!s_client) {
         return;
     }
@@ -947,8 +866,7 @@ void SunoBridge::beginSunoMcpSignIn()
                 });
         connect(sunoMcpSignIn_.get(), &Loopback::authorized, this,
                 [this](const Loopback::TokenSet& tokens) {
-                    // Store the token set under its own key. Presence and
-                    // lifetime only in the log -- never the token itself.
+                    // Own key. Log presence and lifetime only, never the token.
                     QJsonObject payload;
                     payload.insert(QStringLiteral("access_token"), tokens.accessToken);
                     payload.insert(QStringLiteral("refresh_token"), tokens.refreshToken);
@@ -996,10 +914,8 @@ void SunoBridge::beginSunoMcpSignIn()
 }
 
 void SunoBridge::cancelGoogleSignIn() {
-    // The companion to importSessionFromBrowser(): the "Finish in your
-    // browser" page stays up until the user abandons it, and before this
-    // existed that meant restarting the app. Pure state reset — nothing is
-    // running to interrupt.
+    // Companion to importSessionFromBrowser(): the "Finish in your browser" page
+    // stays up until abandoned. Pure state reset — nothing is running.
     if (!s_controller) return;
     if (auto* coordinator = s_controller->authCoordinator()) {
         coordinator->cancelGoogleSignIn();
@@ -1014,11 +930,9 @@ void SunoBridge::signOutSuno() {
             coordinator->signOutSuno();
         }
     }
-    // Dropped on sign-out, alongside the notification state, for the same reason
-    // `FeatureFlags` resets its flag map there: leaving the old service alive
-    // would keep a borrowed pointer into an `SunoAccountManager` that is about to
-    // be replaced, and would let a mutation surface read as available to an
-    // account that no longer exists.
+    // Dropped alongside notification state, for the same reason `FeatureFlags`
+    // resets its map there: the old service holds a pointer into a
+    // SunoAccountManager that is about to be replaced.
     if (mutations_) {
         mutations_->detach();
     }
@@ -1201,8 +1115,8 @@ void SunoBridge::onNotificationSettled(
 
 QString SunoBridge::settleMessage() const
 {
-    // Fixed sentences only: the service's reason (a server sentence) and the
-    // verb name are never rendered.
+    // Fixed sentences only: the service's reason (a server sentence) and the verb
+    // name are never rendered.
     if (lastSettle_.isEmpty()) {
         return {};
     }
@@ -1226,12 +1140,9 @@ QString SunoBridge::settleMessage() const
 void SunoBridge::updateModelCatalog() {
     QVariantList catalog;
     if (s_controller && s_controller->accountManager()) {
-        // `preferredModels()` reads `/api/billing/info/`, not `/api/session/`.
-        // Measured against the captured bodies, session `models` is an EMPTY
-        // array in every capture, while billing carries the real catalogue with
-        // the identical field shape — and billing is the one place the account's
-        // own model entitlement is authoritative. The session list is keyed by
-        // client identity and its web branch was measured serving a stale set.
+        // `preferredModels()` reads `/api/billing/info/`, not `/api/session/`:
+        // session `models` is an empty array in every capture, while billing carries
+        // the real catalogue and the account's own entitlement.
         catalog = toQVariantModels(s_controller->accountManager()->preferredModels());
     }
     if (modelCatalog_ == catalog) {
@@ -1426,21 +1337,16 @@ void SunoBridge::updateFilteredClips() {
 // ═══════════════════════════════════════════════════════════════════════════
 // Library & playlist mutations
 //
-// Thin forwarders. Every request body is built inside
-// `SunoLibraryMutations` from the captured contracts in master §5.9, so there
-// is exactly one owner of the wire format and this file cannot drift from it.
+// Thin forwarders: `SunoLibraryMutations` builds every body from master §5.9, so
+// it is the single owner of the wire format and this file cannot drift from it.
 //
-// What this layer adds and nothing else:
-//   * service lifetime, torn down on sign-out;
-//   * routing a settled result to the clip-scoped or playlist-scoped signal;
-//   * turning "nothing is attached" into a sentence instead of silence.
+// This layer adds only: service lifetime (torn down on sign-out), routing a settled
+// result to the clip or playlist signal, and a sentence where nothing is attached.
+// It does NOT assemble JSON, validate never-captured enum members, or write the DB.
 //
-// It deliberately does NOT assemble JSON, validate enum members that were never
-// captured, or write anything to the local database.
-// ── The mutation surface ─────────────────────────────────────────────────────
-// The service, its lifetime and the routing of a settled result live in
-// `SunoMutationsSection`. These getters read through it, so the QML surface
-// keeps its names and its meaning.
+// ── The mutation surface ──
+// `SunoMutationsSection` owns the service and the routing; these getters read
+// through it so the QML names and meanings are unchanged.
 
 bool SunoBridge::mutationsAvailable() const {
     return mutations_ && mutations_->available();
@@ -1455,10 +1361,8 @@ QString SunoBridge::mutationsUnavailableReason() const {
 
 bool SunoBridge::mutationsBusy() const { return mutations_ && mutations_->busy(); }
 
-// ── The invokables ───────────────────────────────────────────────────────────
-// Each forwards to the section, which owns the service and the routing. The
-// names, the arguments and the QML-visible behaviour are unchanged: this is a
-// move, not a new API.
+// ── The invokables ──
+// Plain forwards to the section: names, arguments and QML behaviour unchanged.
 
 void SunoBridge::setClipVisibility(const QString& clipId, const bool isPublic) {
     if (mutations_) {
@@ -1499,8 +1403,8 @@ void SunoBridge::setPlaylistMetadata(const QString& playlistId, const QString& n
 
 void SunoBridge::updatePlaylistClips(const QString& playlistId, const QString& updateType,
                                      const QVariantMap& metadata) {
-    // The string-side mapping and the refusal for an unmapped member live in
-    // the section, beside the service that consumes the enum.
+    // The member mapping and the refusal for an unmapped string live in the
+    // section, beside the service that consumes the enum.
     if (mutations_) {
         mutations_->updatePlaylistClips(playlistId, updateType, metadata);
     }
@@ -1569,8 +1473,8 @@ void SunoBridge::ensurePlaylistService() {
     if (playlistService_ || !s_client) {
         return;
     }
-    // Parented to the bridge: one per process, replaced only when the client is,
-    // because the service connects to that client's auth signals.
+    // Parented to the bridge: one per process, replaced only with the client,
+    // whose auth signals it connects to.
     playlistService_ = new vc::suno::SunoPlaylistService(s_client, this);
     connect(playlistService_, &vc::suno::SunoPlaylistService::playlistsReset,
             this, &SunoBridge::onPlaylistsReset);
@@ -1604,8 +1508,8 @@ void SunoBridge::ensureClipDetailService() {
             this, &SunoBridge::onClipDetailChanged);
     connect(clipDetailService_, &vc::suno::SunoClipDetailService::failed,
             this, [this](const QString& message) {
-                // Silent by design: the sheet already shows the clip. A failed
-                // supplemental read is not an error the user has to read.
+                // Silent by design: a failed supplemental read is not an error the
+                // user has to read, and the sheet already shows the clip.
                 LOG_DEBUG("SunoBridge: clip detail unavailable: {}", message.toStdString());
             });
 }
@@ -1645,9 +1549,8 @@ void SunoBridge::onClipDetailChanged() {
     }
     map[QStringLiteral("sources")] = sources;
 
-    // `roots` is the same question from the other side: what the clip IS.
-    // `attribution_type` stays empty when the server said nothing, which is not
-    // the same as "original", so the sheet must not render one from an absence.
+    // `roots` asks the same question from the other side: what the clip IS.
+    // An empty `attribution_type` is not "original", so do not render one.
     QVariantList roots;
     for (const auto& clip : detail.roots.clips) {
         roots.push_back(toDiscoverClip(clip));
@@ -1854,8 +1757,8 @@ void SunoBridge::onPlaylistPageReady() {
         return;
     }
     rememberPlaylistClips();
-    // Appends only what is new: the service accumulates too, so its clip count
-    // is the total and the rows already copied are the prefix.
+    // Appends only what is new: the service accumulates, so its clip count is the
+    // total and the rows already copied are the prefix.
     const auto& all = playlistService_->clips();
     for (qsizetype index = playlistClips_.size(); index < all.size(); ++index) {
         playlistClips_.push_back(toDiscoverClip(all.at(index)));
@@ -1868,8 +1771,8 @@ void SunoBridge::rememberPlaylistClips() {
     if (!s_controller || !playlistService_) {
         return;
     }
-    // A playlist clip the library never paged in still has to be resolvable by
-    // the play gesture, which reads the library and the database by id.
+    // A playlist clip the library never paged in must still resolve for the play
+    // gesture, which looks it up by id.
     const auto& clips = playlistService_->clips();
     s_controller->rememberClips(std::vector<vc::suno::SunoClip>(clips.begin(), clips.end()));
 }

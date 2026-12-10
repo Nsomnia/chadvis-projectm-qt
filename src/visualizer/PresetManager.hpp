@@ -1,70 +1,38 @@
 /**
  * @file PresetManager.hpp
- * @brief ProjectM preset management.
- *
- * This file defines the PresetManager class which provides the public API
- * for browsing, searching, and selecting presets. It delegates scanning
- * to PresetScanner and persistence to PresetPersistence.
- *
- * @section Patterns
- * - Manager: Central point of control for preset logic.
- * - Producer/consumer: one background scan worker publishes whole
- *   "generations" of the preset list back onto the publishing (GUI) thread.
+ * @brief Preset browsing, searching and selection. Scanning is delegated to
+ * PresetScanner, persistence to PresetPersistence.
  *
  * @section Threading
- * Scanning a real preset library is thousands of stat() calls plus a parse per
- * file, which is far too slow to run on the GUI thread. Two entry points exist
- * because two kinds of caller exist:
+ * A real preset library is thousands of stat()s plus a parse each — far too slow
+ * for the GUI thread. Two entry points for two kinds of caller: `scan()` /
+ * `rescan()` stay synchronous for callers that need the result immediately
+ * (pm::Bridge fills a native playlist right after scanning); `scanAsync()` /
+ * `rescanAsync()` hand the walk to a worker and publish on the thread that called
+ * `setPublishContext()`.
  *
- * - `scan()` / `rescan()` stay synchronous, for callers that must observe the
- *   result before they continue (the projectM bridge's own manager, which
- *   populates a native playlist right after scanning).
- * - `scanAsync()` / `rescanAsync()` hand the walk to a dedicated worker and
- *   publish the finished list on the thread that called `setPublishContext()`.
- *
- * Worker shape: a `vc::JThread` loop parked on a condition variable, i.e. the
- * `VideoRecorderThread` pattern (jthread + mutex + one-slot queue) rather than
- * a private `QThread` with a moved `QObject` (`CredentialStoreWorker`). The
- * reason is that PresetManager is a plain value member of `pm::Bridge`; making
- * it a QObject just to own a worker event loop would change its value
- * semantics, and a single blocking filesystem walk needs no event loop of its
- * own. The GUI-thread hand-off reuses `CredentialStoreWorker`'s mechanism
- * verbatim: `QMetaObject::invokeMethod(context, lambda, Qt::QueuedConnection)`.
+ * Worker: a `vc::JThread` parked on a condition variable (the
+ * `VideoRecorderThread` shape), not a QThread + moved QObject, because
+ * PresetManager is a plain value member of `pm::Bridge` and a single blocking walk
+ * needs no event loop. The hand-off is
+ * `QMetaObject::invokeMethod(context, lambda, Qt::QueuedConnection)`.
  *
  * @section Invalidation strategy — shared generations
- * A rescan used to `presets_.clear()` and refill the same vector while QML
- * could still be holding `const PresetInfo*` into it, which is a use-after-free
- * waiting to happen. Instead, every scan builds a brand-new vector and *swaps
- * it in*; a published generation is never cleared, resized, or refilled in
- * place. Favorite/blacklist toggles keep the same discipline from the mutating
- * side: setFavorite/setBlacklisted copy the list, toggle the copy, and publish
- * it through the same swap, so no edit is ever visible through a Snapshot a
- * reader still holds. Readers receive a `Snapshot` (shared ownership of one
- * generation) or a
- * `PresetView` (a query result that pins its generation), so a pointer handed
- * out before a rescan keeps pointing at valid, correctly readable storage
- * afterwards. Holding a `Snapshot` also means no read path has to hold a lock
- * while it iterates.
- *
- * The alternative — a `std::deque`, or append-only with removals by swap — was
- * rejected: it does not survive a clear-and-refill either, it would still need
- * the same ownership to be safe, and `selectByIndex` semantics are defined
- * against a contiguous, indexable vector.
+ * Never clear or refill a published vector: QML may hold `const PresetInfo*` into
+ * it. Every scan builds a new vector and swaps it in, and setFavorite /
+ * setBlacklisted copy-on-write through the same swap, so a `Snapshot` (shared
+ * ownership of one generation) or `PresetView` (pinned query result) always reads
+ * valid storage and needs no lock to iterate.
  *
  * Thread-affinity contract:
- * - Only the publishing thread mutates the list, the selection/history, or the
- *   favorite/blacklist name sets. `scanAsync()` snapshots those name sets on
- *   the calling thread, so the worker only ever reads its own copies.
+ * - Only the publishing thread mutates the list, selection/history or the
+ *   favourite/blacklist name sets; `scanAsync()` snapshots those on the calling
+ *   thread, so the worker reads its own copies.
  * - The worker never touches published state; it fills a private vector.
- * - `mutex_` guards the generation *hand-off* (so a reader can never observe a
- *   half-swapped vector) and the request/flag handshake with the worker. It is
- *   never held while scanning, sorting, iterating, or emitting.
- * - `current()` and `presetChanged` hand out *borrowed* pointers with no
- *   ownership attached; their return and signal types are fixed by existing
- *   callers, so they cannot carry a handle. They stay valid until the
- *   publishing thread publishes a new generation, and every caller consumes
- *   them immediately. Callers that need to hold a preset across a rescan use
- *   `allPresets()` / `activePresets()` and friends, which return a Snapshot.
+ * - `mutex_` guards the generation hand-off (a reader must never see a half-swapped
+ *   vector) and the worker handshake. Never held while scanning or emitting.
+ * - `current()` and `presetChanged` hand out *borrowed* pointers, valid until the
+ *   next publish; hold a Snapshot (`allPresets()` and friends) to survive a rescan.
  */
 
 #pragma once
@@ -88,22 +56,15 @@ class PresetManager {
 public:
     using PresetList = std::vector<PresetInfo>;
 
-    /// Shared ownership of one published generation of the preset list.
-    ///
-    /// The pinned storage is never moved, resized, or freed while a Snapshot is
-    /// alive, so every `const PresetInfo*` taken from it stays valid across any
-    /// number of rescans. The favorite/blacklist flags are immutable through a
-    /// Snapshot too: setFavorite/setBlacklisted copy-on-write, publishing a
-    /// toggled copy as a new generation, so pinned storage keeps the exact
-    /// values it was handed. The one in-place write that remains is the
-    /// selection play count (bumped by selectByIndex and the history
-    /// walkers); it is only ever read through fresh queries, never through a
-    /// Snapshot a caller means to keep.
+    /// Shared ownership of one published generation.
+    /// Pinned storage is never moved, resized or freed while a Snapshot lives, so
+    /// its `const PresetInfo*` stay valid across rescans, and flags are immutable
+    /// (setFavorite/setBlacklisted copy-on-write). The only in-place write is the
+    /// play count, read through fresh queries rather than a kept Snapshot.
     using Snapshot = std::shared_ptr<const PresetList>;
 
-    /// One filtered, ordered query result plus the generation it borrows from.
-    /// Keeping the two together is what makes `items` safe to hold: dropping
-    /// the `PresetView` releases the generation.
+    /// One filtered, ordered result plus the generation it borrows; dropping the
+    /// view releases the generation, which is what makes `items` safe to hold.
     struct PresetView {
         Snapshot generation;
         std::vector<const PresetInfo*> items;
@@ -117,26 +78,23 @@ public:
     PresetManager(const PresetManager&) = delete;
     PresetManager& operator=(const PresetManager&) = delete;
 
-    // Scanning — synchronous, for callers that need the result immediately
-    // (pm::Bridge populates a native playlist straight after scanning). A
-    // failed scan keeps the previously published generation: a preset directory
-    // that disappeared must not silently empty a working library.
+    // Scanning — synchronous, for callers that need the result immediately. A
+    // failed scan keeps the published generation: a vanished directory must not
+    // silently empty a working library.
     Result<void> scan(const fs::path& directory, bool recursive = true);
     void rescan();
     void clear();
 
     // Scanning — off-thread, for GUI callers
-    /// Sets the thread that receives scan results through a queued
-    /// invocation. Must outlive this manager (or be cleared first). With no
-    /// context, scanAsync() falls back to the synchronous scan() so a headless
-    /// caller still gets a populated manager.
+    /// Thread that receives scan results via a queued invocation; must outlive
+    /// this manager (or be cleared first). With no context, scanAsync() falls back
+    /// to the synchronous scan() so a headless caller still gets a filled manager.
     void setPublishContext(QObject* context);
 
-    /// Queues a scan on the worker thread and returns immediately.
-    /// @return false when the request was coalesced into an in-flight scan
-    ///         (at most one follow-up is ever pending, so a QML rescan button
-    ///         cannot pile up work or multiply the listChanged notification) or
-    ///         when it was rejected during shutdown.
+    /// Queues a scan and returns immediately.
+    /// @return false when coalesced into an in-flight scan (at most one follow-up
+    ///         pending, so a rescan button cannot pile up work) or rejected during
+    ///         shutdown.
     bool scanAsync(const fs::path& directory, bool recursive = true);
 
     /// scanAsync() for the last directory handed to scan()/scanAsync().
@@ -147,10 +105,9 @@ public:
     /// not be published yet.
     [[nodiscard]] bool scanInFlight() const;
 
-    /// Blocks until the worker has finished every scan it was given. The
-    /// publishing hand-off is a queued event, so this returning does not mean
-    /// the result is visible yet — the publishing thread's event loop still has
-    /// to run. Used by shutdown and tests; never call it from the worker.
+    /// Blocks until the worker finishes every scan it was given. The hand-off is a
+    /// queued event, so the result may still be invisible. Shutdown and tests only;
+    /// never from the worker.
     void waitForScan();
 
     // Access
@@ -166,8 +123,7 @@ public:
 
     // Selection
     /// Borrowed pointer into the published generation, valid until the next
-    /// scan is published. Null when nothing is selected. Use allPresets() for
-    /// a handle that survives a rescan.
+    /// publish, null when nothing is selected. allPresets() survives a rescan.
     const PresetInfo* current() const;
     usize currentIndex() const { return currentIndex_; }
 
@@ -200,8 +156,8 @@ public:
     // Signals
     Signal<const PresetInfo*> presetChanged;
     Signal<> listChanged;
-    /// An asynchronous scan failed. Published on the publishing thread, where
-    /// the caller can report it; the previously published list is untouched.
+    /// An async scan failed. Published on the publishing thread; the previous list
+    /// is untouched.
     Signal<std::string> scanFailed;
 
 private:
@@ -254,18 +210,12 @@ private:
     bool stopping_{false};
     bool scanRequested_{false};
     bool scanRunning_{false};
-    // True between the worker posting its result to the publish context's event
-    // loop and the publishing thread actually applying it. A two-flag design
-    // (requested/running) leaves a window there in which neither is set, so a
-    // rescan arriving in that window would start a second concurrent walk
-    // instead of coalescing -- silently breaking the "one walk plus one
-    // follow-up" guarantee. This third state spans the window and is cleared by
-    // applyScanOutcome, so coalescing holds from request to publication.
-    //
-    // It deliberately does NOT gate waitForScan(): that returns once the walk is
-    // done and its result is posted, which is what lets a caller block on it and
-    // then spin an event loop to apply the result. Gating the wait on this flag
-    // would deadlock such a caller.
+    // True between the worker posting its result and the publishing thread applying
+    // it. Without this third state, a rescan in that window would start a second
+    // concurrent walk and break the "one walk plus one follow-up" guarantee.
+    // Cleared by applyScanOutcome. Deliberately does NOT gate waitForScan(), which
+    // returns once the walk is done and posted; gating it would deadlock a caller
+    // that blocks then spins an event loop.
     bool scanPublishing_{false};
     ScanRequest pendingScan_;
 };

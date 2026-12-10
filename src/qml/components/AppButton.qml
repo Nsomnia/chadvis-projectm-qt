@@ -1,7 +1,4 @@
-/**
- * @file AppButton.qml
- * @brief Modern button with glassmorphism and glow effects
- */
+// Modern button: glass surface, accent glow, focus ring, hover/press scale.
 
 pragma ComponentBehavior: Bound
 
@@ -77,21 +74,13 @@ Rectangle {
         visible: root.activeFocus
     }
 
-    // T0188. The app's primary control used to react to PRESS only -- scale 0.97 --
-    // and not at all to hover. That is not a mistake of taste so much as a
-    // desktop convention: a mouse user is assumed to be looking. The reference
-    // design this app is heading towards treats it like a touch surface that
-    // happens to have a cursor, and gives hover its own state.
-    //
-    // 1.02 on hover is small on purpose. It has to read as "this responds to
-    // you" without making a row of buttons shimmer, which is what a larger
-    // factor does the moment three of them are adjacent. The press state is
-    // deeper than the hover state because press is a decision, not a question.
-    //
-    // `durationFast` is 150 ms, which is the top of the 100-150 ms band the
-    // design docs call "fast" for hover and press. Instant (50 ms) was what
-    // this used, and at 50 ms the grow reads as a flicker rather than a
-    // response.
+    // Hover got a state of its own: the primary control used to react to press
+    // only, which is the wrong convention for a pointer that is visibly on the
+    // control. 1.02 is small on purpose — enough to read as responsive, not
+    // enough to make a row of adjacent buttons shimmer. Press is deeper than
+    // hover because press is a decision. durationFast (150 ms) is the top of the
+    // 100–150 ms band the design docs call fast; the instant 50 ms it used to be
+    // read as a flicker.
     readonly property real hoverScale: 1.02
     readonly property real pressScale: 0.96
 
@@ -101,8 +90,8 @@ Rectangle {
     Behavior on scale {
         NumberAnimation {
             duration: Theme.durationFast
-            // OutCubic on the way up, InCubic on the way down. The asymmetry is
-            // what makes it feel like an object rather than a slider.
+            // OutCubic up, InCubic down: the asymmetry is what makes it feel
+            // like an object rather than a slider.
             easing.type: root.pressed ? Easing.InCubic : Easing.OutCubic
         }
     }
@@ -137,10 +126,9 @@ Rectangle {
         }
     }
 
-    // The MouseArea is left enabled when the button is not, so that its
-    // cursorShape can still say "not now". That means `pressed` and
-    // `containsMouse` are both live on a DISABLED button, and both have to be
-    // gated on root.enabled above or a disabled button still reacts.
+    // The MouseArea stays enabled when the button is not, so its cursorShape can
+    // still say not-now. That leaves pressed and containsMouse live on a
+    // DISABLED button, so both must be gated on root.enabled above.
 
     MouseArea {
         id: mouseArea

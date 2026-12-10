@@ -30,9 +30,8 @@ bool PresetManager::hasPublishContext() const {
 
 bool PresetManager::scanAsync(const fs::path& directory, bool recursive) {
     if (!hasPublishContext()) {
-        // Nobody asked for a GUI-thread hand-off (headless caller, no event
-        // loop), so there is no thread to hop back to. Scan inline rather than
-        // silently doing nothing.
+        // No publish context (headless, no event loop), so there is no thread to hop
+        // back to. Scan inline rather than silently doing nothing.
         return static_cast<bool>(scan(directory, recursive));
     }
 
@@ -52,17 +51,11 @@ bool PresetManager::scanAsync(const fs::path& directory, bool recursive) {
         if (stopping_) {
             LOG_WARN("PresetManager: ignoring a preset scan request during shutdown");
         } else if (scanRequested_ || scanRunning_ || scanPublishing_) {
-            // Coalesce. Latest request wins and at most ONE follow-up stays
-            // queued, so a QML rescan button (or a burst of them) cannot pile up
-            // redundant walks or multiply the listChanged notification storm.
-            //
-            // scanPublishing_ belongs in this test, not just in scanInFlight():
-            // between the worker posting its result and the publishing thread
-            // applying it, scanRunning_ is already false, so without this term a
-            // request arriving in that gap would start a second concurrent walk
-            // and break the one-walk-at-a-time guarantee. That window is exactly
-            // where a burst of rescan calls lands, because no event loop has run
-            // to drain the queued hand-off yet.
+            // Coalesce: latest request wins, at most ONE follow-up stays queued,
+            // so a burst of rescans cannot pile up walks or notifications.
+            // scanPublishing_ must be in this test: between posting the result and
+            // applying it scanRunning_ is already false, and a request landing in
+            // that gap would start a second walk.
             pendingScan_ = std::move(request);
             scanRequested_ = true;
         } else {
@@ -128,13 +121,10 @@ void PresetManager::deliverScanResult(ScanOutcome&& outcome) {
     {
         std::lock_guard lock(mutex_);
         if (stopping_) {
-            // The destructor is joining us. It also stops the result from being
-            // posted at a publish context that may be going away.
-            //
-            // Note this leaves scanRunning_ set: the result will never be
-            // applied, so nothing clears it. That is deliberate and safe -- the
-            // manager is being destroyed, scanInFlight() is only queried by live
-            // callers, and stopScanWorker's own predicate uses stopping_ instead.
+            // The destructor is joining us, and this also stops the result being
+            // posted at a context that may be going away.
+            // scanRunning_ stays set: the result is never applied, so nothing clears
+            // it. Safe — the manager is dying and stopScanWorker uses stopping_.
             return;
         }
         context = publishContext_;
@@ -156,10 +146,9 @@ void PresetManager::deliverScanResult(ScanOutcome&& outcome) {
         // the manager would look permanently busy.
         finishPostedScan(/*publishing=*/false);
     } else {
-        // Cleared only now, after the hand-off exists, so waitForScan() cannot
-        // return before the publishing event has been posted. scanPublishing_
-        // stays set until the publishing thread applies the result, so a request
-        // arriving in the gap coalesces instead of starting a second walk.
+        // Cleared only after the hand-off exists, so waitForScan() cannot return
+        // before the event is posted. scanPublishing_ stays set until the result is
+        // applied, so a request in the gap coalesces.
         finishPostedScan(/*publishing=*/true);
     }
 }
@@ -174,17 +163,14 @@ void PresetManager::finishPostedScan(bool publishing) {
 }
 
 void PresetManager::applyScanOutcome(ScanOutcome&& outcome) {
-    // The publish window is now over, so the manager is no longer busy. Doing it
-    // here, on the publishing thread, is what makes the coalescing window
-    // airtight: scanInFlight() has been true continuously from the request
-    // through the walk to this point, so no rescan could have started a second
-    // concurrent walk. Releasing before the emits also means a slot that
-    // resyncs during listChanged correctly queues a fresh walk.
+    // The publish window is over, so the manager is no longer busy. Clearing here,
+    // on the publishing thread, keeps the coalescing window airtight (scanInFlight()
+    // was true from request through walk), and releasing before the emits lets a
+    // slot that rescans during listChanged queue a fresh walk.
     finishPostedScan(/*publishing=*/false);
 
     if (!outcome.error.empty()) {
-        // Keep the previously published generation: a failed walk must not
-        // empty a working library.
+        // A failed walk must not empty a working library.
         scanFailed.emitSignal(outcome.error);
         return;
     }
@@ -195,8 +181,7 @@ void PresetManager::publishGeneration(PresetList&& scanned) {
     auto generation = std::make_shared<PresetList>(std::move(scanned));
     {
         std::lock_guard lock(mutex_);
-        // Swap, never clear-and-refill: a Snapshot pinned by any reader keeps
-        // the old storage alive and unmodified.
+        // Swap, never clear-and-refill: a pinned Snapshot keeps the old storage.
         presets_ = std::move(generation);
     }
     applyPendingSelection();
@@ -217,9 +202,8 @@ void PresetManager::stopScanWorker() {
     scanWorker_.request_stop();
     scanSignal_.notify_all();
     if (scanWorker_.joinable()) {
-        // A filesystem walk cannot be cancelled mid-stat(); the join waits for
-        // the scan that is already running. Same bounded shutdown wait
-        // CredentialStoreWorker performs for a keychain call.
+        // A walk cannot be cancelled mid-stat(); the join waits for it, the same
+        // bounded wait CredentialStoreWorker does for a keychain call.
         scanWorker_.join();
     }
 }
@@ -229,8 +213,8 @@ void PresetManager::stopScanWorker() {
 Result<void> PresetManager::scan(const fs::path& directory, bool recursive) {
     scanDirectory_ = directory;
 
-    // Scan into a private vector and publish it, so a pinned Snapshot is never
-    // resized underneath its holder.
+    // Scan into a private vector, then publish: a pinned Snapshot is never resized
+    // underneath its holder.
     PresetList scanned;
     if (auto result = PresetScanner::scan(directory, recursive, scanned, favoriteNames_,
                                           blacklistedNames_);
@@ -435,12 +419,9 @@ bool PresetManager::selectPrevious() {
 
 void PresetManager::setFavorite(usize index, bool favorite) {
     if (index >= liveList().size()) return;
-    // Copy-on-write, loadState's merge-then-swap shape: the published
-    // generation is shared with every reader holding a Snapshot, so writing
-    // the toggle straight into liveList() would be visible through storage
-    // publishGeneration's swap promised to keep "alive and unmodified".
-    // Copy the list, toggle the copy, publish. publishGeneration emits the
-    // same listChanged this function always emitted.
+    // Copy-on-write, like loadState: the published generation is shared with every
+    // Snapshot holder, so toggling in liveList() would mutate storage the swap
+    // promised stays unmodified. Copy, toggle, publish.
     PresetList next = liveList();
     next[index].favorite = favorite;
     if (favorite)
@@ -496,9 +477,8 @@ PresetManager::PresetView PresetManager::byCategory(const std::string& category)
 // ─── Persistence ─────────────────────────────────────────────────────────────
 
 Result<void> PresetManager::loadState(const fs::path& path) {
-    // Merge into a copy and swap it in. Loading straight into the published
-    // vector would reallocate it, which is exactly the invalidation a pinned
-    // Snapshot must never see.
+    // Merge into a copy and swap: loading into the published vector would
+    // reallocate the storage a pinned Snapshot must never see invalidated.
     auto merged = std::make_shared<PresetList>(*presets_);
     if (auto result =
                 PresetPersistence::loadState(path, favoriteNames_, blacklistedNames_, *merged);

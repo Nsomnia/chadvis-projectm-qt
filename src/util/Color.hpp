@@ -1,48 +1,23 @@
 #pragma once
-// Color.hpp - The hex codec for vc::Color.
+// Color.hpp - the hex codec for vc::Color.
 //
-// Why this file exists: parsing and formatting a colour is not a file-system
-// operation, and it lived in FileUtils.cpp purely because that was the first
-// .cpp that happened to define Color::fromHex. A reader looking for "how do we
-// parse a colour" was sent to a file-utility header, and the one function that
-// could throw out of a config load was shipped from there too.
+// from_chars, not stoi: stoi allocates per channel and throws on a non-hex digit,
+// and ConfigLoader::load only catches toml::parse_error — so `accent_color =
+// "blue"` in a hand-edited config escaped as an exception and killed the process.
 //
-// The contract this file establishes, and the reason it was rewritten at all:
+// Failure is a value, not a colour: the old code returned whatever Color's default
+// members were ({255,255,255,255}, opaque white) with no way to tell it apart from
+// a colour the user typed.
 //
-//   * fromChars, not stoi. std::stoi allocates a std::string per channel and
-//     throws std::invalid_argument on a non-hex digit. ConfigLoader::load
-//     catches only toml::parse_error, so `accent_color = "blue"` -- or any
-//     6/8-character run of non-hex -- escaped the loader as an exception and
-//     terminated the process on a hand-edited config file. std::from_chars
-//     allocates nothing and cannot throw, so the escape path is gone rather
-//     than merely narrowed.
+// struct Color stays in Types.hpp — it is embedded by value in ConfigData's
+// UIConfig/KaraokeConfig/OverlayElement and consumed by ConfigParsers,
+// ThemeBridge and three test suites, so moving it would mean a circular include
+// or editing every includer for no behavioural gain.
 //
-//   * Failure is a value, not a colour. The old function had no failure value:
-//     a length other than 6 or 8 fell through the if/else chain and returned
-//     whatever Color's default member initialisers happened to be, which is
-//     {255, 255, 255, 255} -- OPAQUE WHITE, not the opaque black the P2 item
-//     described. A colour the user never typed, with no way to tell it apart
-//     from one they did, is the exact failure mode this replaces.
-//
-// The type itself (struct Color) stays in Types.hpp, and that is a deliberate
-// blast-radius choice rather than an oversight: Color is a four-byte aggregate
-// embedded by value in ConfigData.hpp's UIConfig/KaraokeConfig/OverlayElement
-// and consumed by ConfigParsers, ThemeBridge and three test suites, all of
-// which get vc::Color from an existing Types.hpp include. Moving the type
-// would mean a circular include (Color.hpp needs u8 from Types.hpp) or editing
-// every includer for no behavioural gain. The logic moves; the four bytes and
-// the constexpr constructors do not.
-//
-// MIGRATION -- Color::fromHex is the legacy entry point and is kept so the four
-// production call sites compile unchanged. It is now a lossy shim over
-// parseHexColor() and callers should move to the latter, because the shim
-// substitutes a colour the user did not ask for. Call sites, all of which
-// already have a validated or defaulted string in hand:
-//   src/core/ConfigData.hpp:137        Color::fromHex("#00FF88")  -- a constant
-//   src/core/ConfigParsers.cpp:194     the VC_PARSE_COLOR macro
-//   src/core/ConfigParsers.cpp:316     overlay element colour
-//   src/qml_bridge/ThemeBridge.cpp:20  setAccent   (QColor::name(), always 6 or 8)
-//   src/qml_bridge/ThemeBridge.cpp:36  setBackground (ditto)
+// Color::fromHex is the legacy entry point, kept so existing call sites compile. It
+// is a lossy shim over parseHexColor(); new code should call the latter.
+// Call sites: ConfigData.hpp (a constant), ConfigParsers.cpp (VC_PARSE_COLOR and
+// overlay colours), ThemeBridge.cpp (setAccent/setBackground, always QColor::name()).
 
 #include "Types.hpp"
 #include <cstddef>
@@ -52,9 +27,8 @@
 
 namespace vc {
 
-/// Why a hex colour string was refused. Distinct codes so a caller can report
-/// the actual defect instead of "invalid"; `MissingHash` in particular is a
-/// far more likely user mistake than `BadLength` and deserves its own message.
+/// Why a hex string was refused, distinct per defect: `MissingHash` deserves its
+/// own message because it is far likelier than `BadLength`.
 enum class ColorParseError : u8 {
     Empty,       ///< "" or "#" — nothing to parse
     MissingHash, ///< digits are present but the leading '#' is not
@@ -62,9 +36,8 @@ enum class ColorParseError : u8 {
     NotHex,      ///< a character outside [0-9A-Fa-f]
 };
 
-/// The failure payload. Two machine-readable fields and no std::string: the
-/// parser allocates nothing, and a diagnostic that allocates is a diagnostic
-/// that can throw.
+/// Failure payload: two machine-readable fields, no std::string — a diagnostic that
+/// allocates is one that can throw.
 struct ColorParseFailure {
     ColorParseError code{ColorParseError::Empty};
 

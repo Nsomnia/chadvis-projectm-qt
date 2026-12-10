@@ -1,28 +1,19 @@
 #pragma once
 // VisualizerAudioTap - decode the playing file again, for the visualizer only.
 //
-// The documented way to tap decoded audio from QMediaPlayer is QAudioBufferOutput,
-// and Qt's own reference page closes with the constraint that matters here:
+// The documented tap, QAudioBufferOutput, is "only supported with the FFmpeg backend"
+// (Qt reference). macOS defaults to the native darwin backend, and a build shipping only
+// libdarwinmediaplugin has no FFmpeg backend to fall back to: measured on Qt 6.12.0,
+// QT_MEDIA_BACKEND=ffmpeg logs Available backends QList("darwin"), falls back, and a 1.2 s
+// tone produces zero audioBufferReceived emissions while playing normally -- audio plays,
+// the visualizer renders, and projectM never receives a sample.
 //
-//     "QAudioBufferOutput is only supported with the FFmpeg backend."
-//
-// macOS defaults to Qt's native (darwin) backend, and a Qt multimedia build that
-// ships only `libdarwinmediaplugin.dylib` has no FFmpeg backend to fall back to.
-// Measured on this machine's Qt 6.12.0: `QT_MEDIA_BACKEND=ffmpeg` logs
-// `Available backends QList("darwin")`, falls back, and a 1.2 s tone produces
-// exactly zero `audioBufferReceived` emissions while playing normally. The result
-// is the reported bug: audio plays, the visualizer renders, and projectM never
-// receives a sample.
-//
-// This class is the fallback and nothing more. QMediaPlayer stays the only audio
-// output and the master clock; the tap decodes the same *local* file with the
-// repository's own FFmpeg decoder and pushes PCM into the shared AudioQueue so
-// projectM (and, while recording, the encoder) sees it. It runs on the GUI thread
-// and decodes one 4096-frame chunk per pump, so there is no thread and no lock.
-//
-// It is deliberately dormant when the player's own buffer output works: the engine
-// clears its source on the first delivered buffer, so a platform with the FFmpeg
-// backend pays nothing.
+// So this is a fallback and nothing more: QMediaPlayer stays the only audio output and the
+// master clock, while the tap decodes the same *local* file with the repo's own FFmpeg
+// decoder and pushes PCM into the shared AudioQueue. GUI thread only, one 4096-frame chunk
+// per pump, so no thread and no lock. Dormant when the player's own buffer output works:
+// the engine clears its source on the first delivered buffer, so an FFmpeg-backed platform
+// pays nothing.
 
 #include "recorder/AudioFileDecoder.hpp"
 #include "util/Types.hpp"

@@ -10,149 +10,115 @@ namespace vc::suno::hosts {
 
 namespace {
 
-// ── The registry ──────────────────────────────────────────────────────────────
-// One named constant per host, so the alphabetical master table and the per-role /
-// per-tier views below are compositions of the same objects rather than two
-// transcriptions of the same literals. `registryIsConsistent()` proves at compile
-// time that every view's row appears in the master table with identical fields, so
-// the two shapes cannot drift.
+// ── The registry ──
+// One named constant per host, so the master table and the per-role/per-tier views
+// compose the same objects instead of transcribing the same literals twice.
+// registryIsConsistent() proves at compile time that every view row appears in the
+// master table with identical fields.
 //
-// No row may be added without an Evidence grade whose note names the capture that
-// grade rests on. A bare host string in this file is a host we may send a cookie
-// to; that is a bigger claim than it looks.
+// No row without an Evidence grade whose note names the capture it rests on. A bare
+// host string here is a host we may send a cookie to.
 
-// Media bodies. The origin the captured `media_urls[]` entries actually resolved
-// to, and what src/suno/SunoDownloader.cpp:121 fetches from. [T1] response values in
-// the 2026-09-24 clip objects.
+// Media bodies: the origin captured media_urls[] entries resolved to, and what
+// SunoDownloader fetches from. [T1] response values, 2026-09-24 clip objects.
 constexpr HostRule kAudiopipe{"audiopipe.suno.ai", Tier::Production, Evidence::Captured,
                               Role::MediaOrigin,
                               "captured media_urls[] origin, 2026-09-24 clip objects"};
 
-// Clerk. [T1] 2026-08-25 Burp export, 13 API items. This row names the host; it is
-// not an invitation to hand-roll the handshake (AGENTS.md §1).
+// Clerk. [T1] 2026-08-25 Burp export, 13 API items. Naming the host is not an
+// invitation to hand-roll the handshake.
 constexpr HostRule kAuthSuno{"auth.suno.com", Tier::Production, Evidence::Captured, Role::ClerkAuth,
                              "2026-08-25 Burp export, 13 API items"};
 
-// Artwork. [T1] response fields *and* direct requests, 2026-09-24. Two hosts, one
-// role, one rule: the pair is not interchangeable with a wildcard, and neither is a
-// reason to fetch artwork without the captured-host check.
+// Artwork. [T1] response fields and direct requests, 2026-09-24. Two hosts, one role:
+// neither is interchangeable with a wildcard, and neither permits an unchecked fetch.
 constexpr HostRule kCdn1{"cdn1.suno.ai", Tier::Production, Evidence::Captured, Role::ArtworkOrigin,
                          "captured image asset host, 2026-09-24 Burp corpus"};
 constexpr HostRule kCdn2{"cdn2.suno.ai", Tier::Production, Evidence::Captured, Role::ArtworkOrigin,
                          "captured image asset host, 2026-09-24 Burp corpus"};
 
-// Captured progressive-media distribution. [T1] response values in captured clip
-// objects. Note the inventory keeps the *constructed* paths on this host at [LEAD]:
-// the host is captured, individual constructed paths are not.
+// Captured progressive-media distribution. [T1] response values in clip objects. The
+// inventory keeps constructed paths on this host at [LEAD]: host captured, paths not.
 constexpr HostRule kCloudFront{"d2lwuy8qc234o3.cloudfront.net", Tier::Production,
                                Evidence::Captured, Role::CloudFront,
                                "captured progressive-media host, clip objects"};
 
-// Known only as a `stream_url` **response value** returned by
-// `GET /api/realtime/discover`. Zero requests were ever sent to it by any capture,
-// so it is a response value and NOT a captured request host.
-//
-// Graded `ResponseValue`, which is its own grade precisely so that
-// `mayReceiveCredential` refuses it in code. An earlier revision graded this
-// `Registered` and relied on the note below to stop a caller mailing the Suno
-// bearer to Ably's infrastructure — which is a note, not a control, and notes
-// get truncated by editors. Do not downgrade this row to `Registered` without
-// first capturing a real request to this host.
+// Known only as a `stream_url` response value from GET /api/realtime/discover; zero
+// requests were ever sent to it. Graded ResponseValue so mayReceiveCredential refuses
+// it in code - an earlier revision graded it Registered and relied on the note, and a
+// note is not a control. Do not downgrade without a captured request to this host.
 constexpr HostRule kAbly{"main.realtime.ably.net", Tier::Production,
                          Evidence::ResponseValue, Role::Realtime,
                          "stream_url value from GET /api/realtime/discover; zero requests "
                          "ever sent, so a response value not a captured request host"};
 
-// The primary studio API. [T1] across three independent capture families: the
-// 2026-08-25 and 2026-09-24 Burp exports and the 2026-09-23 browser HAR.
+// The primary studio API. [T1] across three capture families: the 2026-08-25 and
+// 2026-09-24 Burp exports and the 2026-09-23 browser HAR.
 constexpr HostRule kStudioProd{"studio-api-prod.suno.com", Tier::Production,
                                Evidence::Captured, Role::StudioApi,
                                "2026-08-25 Burp capture, plus 2026-09-24 Burp and "
                                "2026-09-23 HAR"};
 
-// ── Staging. Captured, which is the surprising part and the reason this tier exists
-// as a name rather than a comment. ─────────────────────────────────────────────
-// [T1] in the sense this file uses it: the request, the 200, and the body shape are
-// all recorded in ~/Documents/suno-recon/reports/DISCLOSURE-staging-api.md,
-// re-confirmed 2026-10-04.
+// ── Staging ──
+// Captured, which is why the tier exists as a name. [T1]: request, 200 and body shape
+// recorded in DISCLOSURE-staging-api.md, re-confirmed 2026-10-04. §3.1: an
+// unauthenticated GET https://studio-api-staging.suno.com/api/session/ returns 200
+// with no cookie and no Authorization header.
 //
-// Verbatim from that report §3.1: `GET https://studio-api-staging.suno.com/api/session/`
-// returns `200` to a completely unauthenticated caller carrying no cookie and no
-// `Authorization` header.
-//
-// Two facts that bound it, and that this row must not lose:
-//  1. The SAME path answers 200 anonymously on prod too (report §1). That is a
-//     shared code path serving both tiers, not a staging-only defect - so staging
-//     being reachable proves nothing about staging being special.
-//  2. ONLY `GET /api/session/` was ever called (report §8.1, plus one HEAD that
-//     returned 405). No write route was touched, by deliberate choice: probing
-//     whether staging enforces authorization on writes would mean issuing writes
-//     against a non-production environment, and the report refuses to answer that by
-//     guessing. Whether staging shares a database with production is likewise
-//     unknown and untested (report §8.2).
-// The grade is `Captured` because the capture happened. What was captured is one
-// unauthenticated read of one route, and nothing here is a contract for any other
-// staging path.
+// Two bounds this row must not lose: (1) the same path answers 200 anonymously on
+// prod, so this is a shared code path and staging being reachable proves nothing
+// special about staging; (2) only that one GET was ever called (plus a HEAD that
+// answered 405) - no write route was touched by choice, and whether staging shares
+// production's database is unknown. One unauthenticated read of one route is not a
+// contract for any other staging path.
 constexpr HostRule kStudioStaging{"studio-api-staging.suno.com", Tier::Staging, Evidence::Captured,
                                   Role::StudioApi,
                                   "DISCLOSURE-staging-api.md 3.1, 2026-10-04: unauthenticated "
                                   "GET /api/session/ returns 200; same path is open on prod "
                                   "(shared code path); only that GET was ever called (8.1)"};
 
-// The Orpheus/Modal surface. [LEAD] - a string in a bundle, never requested by any
-// capture, so `Evidence::Lead` and therefore refused as a credential transport at
-// every tier, permanently. This row exists so the host has one home and one honest
-// grade, and so the failure mode is a named refusal a diagnostics panel can render
-// rather than a `[LEAD]` comment somebody eventually wires.
+// The Orpheus/Modal surface: [LEAD], a bundle string never requested by any capture,
+// so it is refused as a credential transport at every tier, permanently. The row
+// exists so the refusal is named and renderable rather than a comment someone wires.
 constexpr HostRule kOrpheus{"suno-ai--orpheus-prod-web.modal.run", Tier::Experimental,
                             Evidence::Lead, Role::ExperimentalOrchestrator,
                              "bundle string only, never requested by any capture; refused as "
                              "a credential transport at every tier"};
 
-// suno-uploads.s3.amazonaws.com. The direct multipart upload target, graded
-// `[T1]` in ENDPOINT-INVENTORY.md §2.1 on the 2026-09-24 request/response, and
-// held as a constant at SunoEndpoints.hpp:84. Added here because
-// `SunoAudioUploadService` contacts it with a hardcoded literal today: a
-// registry that omits a host the tree actually reaches is not the single owner
-// it claims to be, and the next person to adopt this table for uploads would
-// find no row and conclude the host was unverified.
+// The direct multipart upload target, [T1] in ENDPOINT-INVENTORY §2.1 on the
+// 2026-09-24 request/response and held at SunoEndpoints.hpp:84. Here because
+// SunoAudioUploadService reaches it with a hardcoded literal: a registry that omits a
+// host the tree contacts is not the single owner it claims to be.
 constexpr HostRule kUploadTarget{"suno-uploads.s3.amazonaws.com", Tier::Production,
                                  Evidence::Captured, Role::UploadOrigin,
                                  "2026-09-24 capture, temporary direct multipart upload "
                                  "target"};
 
-// suno.com. Two jobs in one row, and the role is the credential-bearing one:
-// it is the browser's API base (`/a/api`, 2026-10-24 HAR — every route this
-// client owns moved there, and `unified/library` / `notification/v3` exist only
-// there) and it remains the web origin whose `Origin`/`Referer` this client
-// imitates. `Role::StudioApi` is what `AuthHeaders` reads before attaching a
-// bearer, so this row has to carry it (T0336). A host gets one row; see the
-// uniqueness assertion below.
+// suno.com. Two jobs in one row, and the role is the credential-bearing one: it is the
+// browser's API base (/a/api since the 2026-10-24 HAR; unified/library and
+// notification/v3 exist only there) and the web origin whose Origin/Referer this
+// client imitates. AuthHeaders reads Role::StudioApi before attaching a bearer, so
+// this row must carry it. A host gets one row.
 constexpr HostRule kSunoWeb{"suno.com", Tier::Production, Evidence::Captured, Role::StudioApi,
                             "2026-10-24 browser HAR: /a/api is the API base for feed/v3, "
                             "unified/library, unified/feed, notification/v3; also the web origin "
                             "whose Origin/Referer this client sends"};
 
-// suno.ai. The alternate web domain, which answers 308 Permanent Redirect to
-// https://suno.com/ (checked 2026-10-17). `Origin`/`Referer` only, never a request
-// target — the client speaks to suno.com (Clerk's configured origin), and this
-// row exists so the registry recognises the domain a user may have landed on
-// instead of refusing it as unknown. A bare host, not a wildcard: subdomains such
-// as api.suno.ai stay refused. (suno.com is `StudioApi` since T0336.)
+// suno.ai, the alternate web domain (308 to suno.com, checked 2026-10-17).
+// Origin/Referer only, never a request target. A bare host, not a wildcard: api.suno.ai
+// stays refused.
 constexpr HostRule kSunoAi{"suno.ai", Tier::Production, Evidence::Captured, Role::WebApp,
                            "Alternate Suno web domain; 308-redirects to suno.com (checked "
                            "2026-10-17). Origin/Referer only, like suno.com"};
 
-// Alphabetical by host, which is a reviewable order *and* an indexable one. The
-// compile-time assertions below are what keep it alphabetical.
+// Alphabetical by host: reviewable and indexable. The static_asserts keep it so.
 constexpr std::array<HostRule, 12> kRegistry{
     kAudiopipe,   kAuthSuno, kCdn1,        kCdn2,          kCloudFront,
     kAbly,        kStudioProd, kStudioStaging, kOrpheus,  kUploadTarget,
     kSunoAi,      kSunoWeb,
 };
 
-// Per-role and per-tier views. Members are the named constants above, never a
-// repeated literal, so adding a host is a one-line change in exactly one place.
+// Per-role and per-tier views: named constants, never repeated literals.
 constexpr std::array<HostRule, 1> kMediaOrigins{kAudiopipe};
 constexpr std::array<HostRule, 1> kClerkAuthHosts{kAuthSuno};
 constexpr std::array<HostRule, 2> kArtworkOrigins{kCdn1, kCdn2};
@@ -170,18 +136,12 @@ constexpr std::array<HostRule, 10> kProductionHosts{kAudiopipe, kAuthSuno, kCdn1
 constexpr std::array<HostRule, 1> kStagingHosts{kStudioStaging};
 constexpr std::array<HostRule, 1> kExperimentalHosts{kOrpheus};
 
-/// ASCII case-insensitive equality between a registry host and a `QUrl` host.
+/// ASCII case-insensitive equality against a QUrl host. Takes QString so the hot
+/// predicate never round-trips through toStdString(), which would heap-allocate on
+/// every credential check.
 ///
-/// Exists as a QString-taking overload rather than one string_view helper because
-/// the alternative is `url.host().toStdString()` inside `classifyRefusal`, which
-/// deep-converts UTF-16 to UTF-8 and heap-allocates on **every** credential check.
-/// `QUrl::host()` itself is a refcount bump, so this keeps the hot predicate
-/// allocation-free.
-///
-/// No trailing-dot handling, and that is deliberate rather than an oversight: a
-/// host written `studio-api-prod.suno.com.` is the same origin, so accepting it
-/// would be correct-but-widening, while rejecting it falls through to
-/// `Refusal::HostUnknown` - the fail-closed answer this file exists to produce.
+/// No trailing-dot handling, deliberately: accepting `host.` would be correct but
+/// widening, so it falls through to HostUnknown - the fail-closed answer.
 [[nodiscard]] bool equalsFoldedAscii(const std::string_view ascii, const QString& host) noexcept
 {
     if (static_cast<std::size_t>(host.size()) != ascii.size()) {
@@ -200,10 +160,8 @@ constexpr std::array<HostRule, 1> kExperimentalHosts{kOrpheus};
     return true;
 }
 
-/// The same ASCII fold for two string_views. `findRule` takes a string_view, and
-/// materialising a QString just to compare it would allocate on every lookup. Kept
-/// separate rather than folded into one overload so the hot path above cannot grow
-/// an allocation by accident.
+/// The same fold for two string_views, so `findRule` needs no QString at all. Kept
+/// separate so the hot path cannot grow an allocation by accident.
 [[nodiscard]] bool equalsFoldedAscii(const std::string_view left,
                                      const std::string_view right) noexcept
 {
@@ -223,7 +181,7 @@ constexpr std::array<HostRule, 1> kExperimentalHosts{kOrpheus};
     return true;
 }
 
-/// Lookup without the QString round-trip, for `classifyRefusal`.
+/// Lookup without the QString round-trip, for classifyRefusal.
 const HostRule* findRuleForHost(const QString& host) noexcept
 {
     for (const auto& row : kRegistry) {
@@ -261,9 +219,8 @@ const HostRule* findRuleForHost(const QString& host) noexcept
     return false;
 }
 
-/// Every view row exists in the master table, and the views partition it: the
-/// per-role sizes sum to the registry size and so do the per-tier sizes. This is
-/// what makes "one host, one row" true rather than aspirational.
+/// Every view row exists in the master table and the views partition it: per-role and
+/// per-tier sizes both sum to the registry size. This makes "one host, one row" true.
 [[nodiscard]] constexpr bool registryIsConsistent() noexcept
 {
     const std::array<std::span<const HostRule>, 9> roleViews{
@@ -316,10 +273,8 @@ static_assert(kExperimentalHosts.size() == 1 && !isSelectableTier(Tier::Experime
               "raised to. That is the whole point of the early refusal in "
               "mayReceiveCredential, so the two must not be changed independently.");
 
-/// The user-facing sentence, one per cause. Each names the rule it refuses under,
-/// because a caller has to be able to show a user *why* and "blocked" is not an
-/// answer. Deliberately not `noexcept`: `std::format` allocates and may throw, and
-/// this runs only on the diagnostic path.
+/// User-facing sentence per cause, each naming the rule it refuses under. Not
+/// `noexcept`: std::format allocates and this runs only on the diagnostic path.
 [[nodiscard]] std::string refusalSentence(const QUrl& url, const Refusal refusal,
                                           const Tier activeTier)
 {
@@ -356,8 +311,7 @@ static_assert(kExperimentalHosts.size() == 1 && !isSelectableTier(Tier::Experime
                                "allowlist - add it only alongside the capture that names it.",
                                shown, host);
         case Refusal::ExperimentalRefused:
-            // Distinct from a tier mismatch on purpose: this is permanent, and no amount of
-            // opting in changes it. A user staring at "tier not permitted" would reasonably
+            // Permanent, unlike a tier mismatch: "tier not permitted" would invite a user to
             // enable staging and then conclude the client is broken.
             return std::format("Refused \"{}\": host \"{}\" is an experimental surface graded "
                                "\"{}\" and is never permitted to receive a credential, at any "
@@ -431,16 +385,10 @@ std::optional<Refusal> classifyRefusal(const QUrl& url, const Tier activeTier) n
     if (url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0) {
         return Refusal::SchemeNotHttps;
     }
-// `QUrl::port()` returns **int** in Qt 6.11 and yields -1 for the default port.
-// An earlier revision of this comment claimed `qint16`, and that false belief
-// was a live landmine rather than a typo: under it, a port at or above 32768
-// would wrap negative, take the `port() < 0` "default port" branch, and SILENTLY
-// ALLOW a credential to a captured host on an attacker-chosen port. The code
-// below is correct and `test_CapturedHosts.cpp` pins ports 40000 and 65535 as
-// refused -- so the behaviour is guarded. Do not narrow this to a 16-bit type
-// on the strength of a comment like this one; that is precisely how the hole
-// would be reintroduced. The old idiom this replaced (`AuthHeaders.cpp`, before
-// it delegated here) had the same `port() < 0 || port() == 443` shape.
+// QUrl::port() is **int** in Qt 6 and returns -1 for the default port. Do not narrow
+// it to a 16-bit type: a port >= 32768 would wrap negative, take the `port() < 0`
+// branch, and silently allow a credential to a captured host on an attacker-chosen
+// port. test_CapturedHosts.cpp pins 40000 and 65535 as refused.
 if (!(url.port() < 0 || url.port() == 443)) {
     return Refusal::NonDefaultPort;
 }
@@ -453,19 +401,15 @@ if (!(url.port() < 0 || url.port() == 443)) {
         return Refusal::HostUnknown;
     }
 
-    // Experimental is refused here, before the tier comparison, and permanently.
-    // This is not an oversight and not a missing branch: no tier, including a future
-    // one, permits a credential to reach a host known only from a bundle string. It
-    // gets its own Refusal so a diagnostics panel says "never" rather than "not at
-    // this tier", which would invite a user to enable staging and then conclude the
-    // client is broken.
+    // Experimental is refused before the tier comparison, permanently: no tier,
+    // including a future one, permits a credential to a host known only from a bundle
+    // string. Its own Refusal so diagnostics say "never", not "not at this tier".
     if (rule->tier == Tier::Experimental) {
         return Refusal::ExperimentalRefused;
     }
 
-    // Exact match, deliberately - see the file header. A Production host is
-    // reachable only while the active tier is Production, and a Staging host only
-    // while it is Staging.
+    // Exact match, deliberately: a Production host is reachable only while the active
+    // tier is Production, a Staging host only while it is Staging.
     if (rule->tier != activeTier) {
         return Refusal::TierNotPermitted;
     }
@@ -481,34 +425,25 @@ bool mayReceiveCredential(const QUrl& url, const Tier activeTier) noexcept
     return !classifyRefusal(url, activeTier).has_value();
 }
 
-// Defined below mayBeFetched. Internal: the header exposes only the boolean,
-// because the Refusal reason for an anonymous fetch has no distinct vocabulary --
-// an unreachable host is unreachable either way, and adding one would be a second
-// enum to keep in sync for no reader.
+// Internal: the header exposes only the boolean, because an anonymous fetch has no
+// distinct refusal vocabulary worth a second public enum.
 static std::optional<Refusal> classifyFetchRefusal(const QUrl& url, Tier activeTier) noexcept;
 
 bool mayBeFetched(const QUrl& url, const Tier activeTier) noexcept
 {
-    // Same shape as classifyRefusal, minus the evidence grade. classifyRefusal is
-    // not reused because it cannot be: its final branch is the whole difference
-    // between the two questions, and calling it then ignoring its answer would be
-    // a predicate whose name lies about what it computed.
+    // Not a reuse of classifyRefusal: its final branch is the whole difference between
+    // the two questions, and ignoring its answer would be a predicate whose name lies.
     return !classifyFetchRefusal(url, activeTier).has_value();
 }
 
 static std::optional<Refusal> classifyFetchRefusal(const QUrl& url, const Tier activeTier) noexcept
 {
-    // Valid, absolute, https, default port, no userinfo, known host, not
-    // Experimental, tier matches.
+    // Valid, absolute, https, default port, no userinfo, known host, not Experimental,
+    // tier matches.
     //
-    // The one check deliberately ABSENT is the evidence grade. Every host these
-    // three call sites reach today (audiopipe, cdn1, cdn2, the upload target) is
-    // graded Captured, so dropping it changes no behaviour right now -- which is
-    // exactly why the difference is easy to get wrong later. The call sites ask
-    // "may we fetch this?", and a `[LEAD]`-graded host is one this tree reaches
-    // on a captured response value: reachable, but not yet evidence of a request
-    // it legitimately answers. Grading those on credential evidence would refuse
-    // artwork the user can plainly see in the app.
+    // The evidence grade is deliberately absent: every host these call sites reach is
+    // graded Captured today, so nothing changes now - and grading on credential
+    // evidence would refuse artwork the user can plainly see.
     if (!url.isValid() || url.isRelative()) {
         return Refusal::InvalidUrl;
     }
@@ -548,9 +483,8 @@ bool TierPolicy::raiseTo(const Tier requested) noexcept
     if (!isSelectableTier(requested)) {
         return false;
     }
-    // A tier the registry has no host for could only ever refuse everything, since
-    // matching is exact. Refusing here is the honest answer, rather than reporting
-    // success and leaving the client able to talk to nothing.
+    // A tier with no registry host could only refuse everything, since matching is
+    // exact. Refusing here beats reporting success and reaching nothing.
     if (hostsForTier(requested).empty()) {
         return false;
     }

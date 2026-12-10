@@ -1,20 +1,7 @@
 /**
  * @file Application.hpp
- * @brief Main application controller.
- *
- * This file defines the Application class which acts as the central coordinator
- * for the application. It manages the lifecycle of the QML window, audio
- * engine, visualizer, and recorder. It also handles command-line argument
- * parsing.
- *
- * @section Dependencies
- * - QApplication
- * - AudioEngine
- * - VideoRecorder
- *
- * @section Patterns
- * - Singleton: Global access to core components.
- * - Composition: Owns all major subsystems.
+ * @brief Application controller: owns the QML window, audio engine, visualizer and
+ * recorder, and parses the command line.
  */
 
 #pragma once
@@ -42,12 +29,10 @@ struct AppOptions {
     // General
     bool debug{false};
     bool headless{false};
-    // T0208: action flag (print effective config and exit), not a config
-    // override -- a plain bool is correct here.
+    // T0208: action flag (print effective config and exit), not an override.
     bool dumpConfig{false};
-    // T0130: action flag + its destination. The report is built from an
-    // explicit allowlist of build facts; no config, credential, account, URL
-    // or user path is read, and nothing is uploaded.
+    // T0130: action flag + destination. The report is an allowlist of build facts;
+    // no config, credential, account, URL or user path is read, nothing uploaded.
     std::optional<fs::path> diagnosticsPath;
     std::optional<fs::path> configFile;
     std::vector<fs::path> inputFiles;
@@ -97,19 +82,14 @@ public:
 
     // Parse command line arguments
     Result<AppOptions> parseArgs();
-    /// Pure parsing seam: the same grammar as parseArgs(), but driven by
-    /// explicit argv so tests can pin flag combinations without constructing
-    /// an Application (whose destructor tears down the global logger
-    /// mid-test-binary).
+    /// Pure parsing seam: parseArgs()'s grammar, driven by explicit argv so tests
+    /// need no Application (whose destructor tears down the global logger).
     static Result<AppOptions> parseArgsFrom(int argc, const char* const argv[]);
 
-    /// Drain seam (T0451): the same bounded GUI-thread drain aboutToQuit()
-    /// runs before member teardown, exposed statically so tests can drive it
-    /// against a test engine without constructing an Application (whose
-    /// destructor tears down the global logger mid-test-binary, same reason
-    /// as parseArgsFrom above). Null engine or no pending incubation is a
-    /// no-op; on the deadline cap it logs and returns so a pathological queue
-    /// cannot hang exit.
+    /// Drain seam (T0451): the bounded GUI-thread drain aboutToQuit() runs before
+    /// member teardown, static so tests can drive it against a test engine. A null
+    /// engine or nothing incubating is a no-op; on the cap it logs and returns so a
+    /// pathological queue cannot hang exit.
     static void drainQmlIncubation(QQmlApplicationEngine* engine);
 
     // Initialize and run
@@ -128,10 +108,9 @@ public:
     static Application* instance() { return instance_; }
 
 public slots:
-    /// The one shutdown path. Wired to QGuiApplication::aboutToQuit, so it runs
-    /// for a QML window close and Qt.quit() as well as for quit()'s SIGINT
-    /// handler -- previously the persistence below lived in quit(), which only
-    /// those handlers ever called (T0206).
+    /// The one shutdown path, wired to aboutToQuit so it runs for a window close and
+    /// Qt.quit() as well as quit()'s signal handlers (T0206: persistence lived in
+    /// quit(), which only those handlers called).
     void aboutToQuit();
     void quit();
 

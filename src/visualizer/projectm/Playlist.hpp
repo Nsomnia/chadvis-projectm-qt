@@ -15,9 +15,7 @@ namespace fs = std::filesystem;
 
 namespace vc::pm {
 
-/**
- * @brief Wraps the projectm_playlist_handle.
- */
+/// Wraps the projectm_playlist_handle.
 class Playlist {
 public:
     Playlist();
@@ -27,14 +25,10 @@ public:
     Playlist(const Playlist&) = delete;
     Playlist& operator=(const Playlist&) = delete;
 
-    /**
-     * @brief Initialize the playlist for a given engine handle.
-     */
+    /// Initialize the playlist for a given engine handle.
     bool init(projectm_handle engine);
 
-    /**
-     * @brief Clean up the playlist.
-     */
+    /// Clean up the playlist.
     void shutdown();
 
     /**
@@ -45,54 +39,34 @@ public:
      */
     void abandon();
 
-    /**
-     * @brief Clear all items from the playlist.
-     */
+    /// Clear all items from the playlist.
     void clear();
 
-    /**
-     * @brief Add a path (file or directory) to the playlist.
-     */
+    /// Add a path (file or directory) to the playlist.
     u32 addPath(const std::string& path, bool recursive = true);
 
-    /**
-     * @brief Sort the playlist.
-     */
+    /// Sort the playlist.
     void sort();
 
-    /**
-     * @brief Set whether to shuffle.
-     */
+    /// Set whether to shuffle.
     void setShuffle(bool enabled);
 
-    /**
-     * @brief Play the next preset.
-     */
+    /// Play the next preset.
     void next(bool immediate = false);
 
-    /**
-     * @brief Play the previous preset.
-     */
+    /// Play the previous preset.
     void previous(bool immediate = false);
 
-    /**
-     * @brief Set the current position in the playlist.
-     */
+    /// Set the current position in the playlist.
     void setPosition(u32 index, bool immediate = false);
 
-    /**
-     * @brief Get the number of items in the playlist.
-     */
+    /// Get the number of items in the playlist.
     u32 size() const;
 
-    /**
-     * @brief Get the item path at a given index.
-     */
+    /// Get the item path at a given index.
     std::string itemAt(u32 index) const;
 
-    /**
-     * @brief Get the underlying handle.
-     */
+    /// Get the underlying handle.
     projectm_playlist_handle handle() {
         return handle_;
     }

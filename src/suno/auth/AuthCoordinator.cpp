@@ -12,27 +12,19 @@
 
 namespace vc::suno::auth {
 namespace {
-/// The URL the system browser is opened on (T0181).
-///
-/// Derived from the captured flow, not invented: `LOGIN-CAPTURE-FINALIZATION.md`
-/// records `POST /v1/client/sign_ins` with
-/// `redirect_url=https://suno.com/sso-callback?...` and the browser chain
-/// landing on `suno.com/create`, so `/create` with `redirected_from=signin` is
-/// the entry point a returning user sees the Google button on. The page itself
-/// is where Clerk's server-side OAuth begins.
-///
-/// https only, and the fragment is rejected because a fragment never reaches
-/// the server -- it would only confuse a user who pasted one.
+/// The URL the system browser is opened on (T0181), derived from the captured
+/// flow: `LOGIN-CAPTURE-FINALIZATION.md` records `POST /v1/client/sign_ins` with
+/// `redirect_url=https://suno.com/sso-callback?...` and the chain landing on
+/// `suno.com/create`, so `/create` with `redirected_from=signin` is where a
+/// returning user finds the Google button. https only; a fragment is rejected
+/// because it never reaches the server.
 QUrl signInPageUrl() {
     return QUrl(QStringLiteral("https://suno.com/create?redirected_from=signin"));
 }
 
-/// Validate a URL we are about to hand to the user's browser.
-///
-/// https, a host, and nothing that could carry credentials or a fragment. The
-/// userinfo check is the important one: a URL with `user@` in it is a phishing
-/// shape and this program is about to open it in the user's real browser on
-/// their real session, so it gets refused rather than passed through.
+/// Validate a URL before handing it to the user's browser: https, a host, no
+/// fragment. The userinfo check matters most — `user@` is a phishing shape, and
+/// this opens in the user's real browser on their real session.
 bool isSafeBrowserTarget(const QUrl& url) {
     return url.isValid() && !url.host().isEmpty() &&
            url.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0 &&
@@ -93,20 +85,13 @@ bool AuthCoordinator::beginGoogleSignIn(QString* safeError) {
         return false;
     }
 
-    // T0181. Open the browser. That is the entire client-side half of Google
-    // sign-in, and it is deliberately the last thing this function does: the
-    // credential is NOT obtained here, and cannot be.
-    //
-    // The previous implementation gated on a `CaptureApprovedLaunch` whose
-    // `loopbackPath` could never be populated, because Clerk's flow sends the
-    // OAuth `code` to `auth.suno.com/social/complete/` and never to 127.0.0.1
-    // (LOGIN-CAPTURE-FINALIZATION.md: "No `127.0.0.1` address appears anywhere
-    // in the 1379-entry HAR"). The gate therefore failed 100% of the time and
-    // the feature was unreachable with no diagnostic naming why.
-    //
-    // The session arrives afterwards through installCredentials_ -- the paste
-    // path -- which is a property of a server-side-callback flow rather than a
-    // degraded mode, and the UI now says so.
+    // T0181: opening the browser IS the client-side half of Google sign-in, and
+    // deliberately the last thing here — the credential cannot be obtained here.
+    // The old gate required a `loopbackPath` that could never be populated, since
+    // Clerk sends the code to `auth.suno.com/social/complete/` and never to
+    // 127.0.0.1 (no such address in the 1379-entry HAR), so it failed 100% of the
+    // time with no diagnostic. The session arrives through installCredentials_
+    // (the paste path), which is inherent to a server-side-callback flow.
     const QUrl target = signInPageUrl();
     if (!isSafeBrowserTarget(target)) {
         // Unreachable for a compile-time constant, and kept because the
@@ -127,12 +112,9 @@ bool AuthCoordinator::beginGoogleSignIn(QString* safeError) {
 }
 
 void AuthCoordinator::cancelGoogleSignIn() {
-    // Nothing is running and nothing is owned by this process -- the browser
-    // is the user's own. A cancel is therefore only a state reset, and it is
-    // valid from any state: "browserOpen" (the abandoned wait), "error" (a
-    // dismissed failure) and even success (a user who immediately signs out).
-    // Clearing error_ here is what lets the same card be reused for a fresh
-    // attempt without showing yesterday's verdict.
+    // Nothing is owned by this process — the browser is the user's. Cancel is a
+    // state reset, valid from any state (browserOpen, error, even success).
+    // Clearing error_ lets the same card be reused without yesterday's verdict.
     state_ = QStringLiteral("signedOut");
     error_.clear();
     emit stateChanged(state_);
@@ -188,11 +170,9 @@ bool AuthCoordinator::importSessionFromBrowser(QString* safeError) {
         return false;
     }
 
-    // The durability bar, restated at the handover: harvest() already
-    // gatekeeps this, but the header crosses a module boundary here and the
-    // failure of the first shipped build was precisely a credential-less
-    // header sailing through. Names only — this never logs or stores the
-    // header itself.
+    // The durability bar, restated at the handover: harvest() gatekeeps it, but
+    // the header crosses a module boundary and the first shipped build let a
+    // credential-less header through. Names only — the header is never logged.
     if (!BrowserCookieImport::headerCarriesUsableCredential(harvest.cookieHeader)) {
         setPolicyError(QStringLiteral(
             "The session that was read carried no usable Suno credential"));
@@ -211,12 +191,9 @@ bool AuthCoordinator::importSessionFromBrowser(QString* safeError) {
     // prefix), persists through CredentialStore, and kicks the bearer fetch
     // that turns `__client` into a live `__session` JWT.
     client_->setCookie(harvest.cookieHeader.toStdString());
-    // And a forced re-verification on top: setCookie() no-ops when the
-    // header is identical to the one already installed, so a re-import
-    // after a failed verification would otherwise kick no exchange at all
-    // and strand the card on "Imported. Verifying". reverify is a no-op
-    // when an exchange is already in flight, so the fresh-import path
-    // pays for one early return, not a second exchange.
+    // And a forced re-verification: setCookie() no-ops on an identical header, so
+    // a re-import after a failed verification would kick no exchange and strand
+    // the card on "Imported. Verifying". reverify no-ops when one is in flight.
     client_->reverifyStoredCredential();
 
     // The browser name is the one fact worth surfacing: it tells the user

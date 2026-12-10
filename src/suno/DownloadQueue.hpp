@@ -81,26 +81,22 @@ enum class FailureKind { None, Cancelled, Retryable, Permanent };
 /// Backoff with uniform jitter in +/-20% so parallel failures do not sync up.
 [[nodiscard]] std::int64_t backoffWithJitterMs(int attemptZeroBased, std::mt19937& rng);
 
-/// Bounds applied to a server-supplied `Retry-After`, in milliseconds. The
-/// ceiling is the point of the clamp: `Retry-After: 3600` on a wedged host
-/// would otherwise hold one of `maxConcurrent_` (default 3) slots for an hour,
-/// which is the wedge this class exists to prevent. The floor keeps a server
-/// that says "retry immediately" from spinning the ladder at line rate.
+/// Clamp for a server-supplied `Retry-After`, in ms. The ceiling matters:
+/// `Retry-After: 3600` would hold one of `maxConcurrent_` (3) slots for an hour —
+/// the wedge this class exists to prevent. The floor stops a "retry now" server
+/// from spinning the ladder at line rate.
 inline constexpr std::int64_t kMinRetryAfterMs = 1000;
 inline constexpr std::int64_t kMaxRetryAfterMs = 60000;
 
-/// Parse an RFC 9110 `Retry-After` value: either delta-seconds or an HTTP-date.
-/// `std::nullopt` means "unparseable, use the ladder" -- never a guess, and
-/// never an exception. `nowEpochSecs` is injected so the HTTP-date form is
-/// testable without freezing a clock.
+/// Parse an RFC 9110 `Retry-After` (delta-seconds or HTTP-date). `nullopt` means
+/// "unparseable, use the ladder" — never a guess, never an exception.
+/// `nowEpochSecs` is injected so the date form is testable without a frozen clock.
 [[nodiscard]] std::optional<std::int64_t> parseRetryAfter(const QByteArray& headerValue,
                                                           std::int64_t nowEpochSecs);
 
-/// Delay before the next attempt. A server hint wins over the ladder, clamped
-/// to [kMinRetryAfterMs, kMaxRetryAfterMs]. The hint gets *positive* jitter
-/// only (0..+20%): it is a floor the server asked us to respect, and subtracting
-/// from it would defeat the purpose of sending it. The ladder keeps symmetric
-/// +/-20% because that value is our own choice.
+/// Delay before the next attempt: a server hint wins over the ladder, clamped.
+/// The hint gets positive jitter only (0..+20%) because it is a floor the server
+/// asked us to respect; the ladder keeps symmetric ±20% as our own choice.
 [[nodiscard]] std::int64_t
 retryDelayMs(int attemptZeroBased, std::optional<std::int64_t> retryAfterSecs, std::mt19937& rng);
 
@@ -115,9 +111,9 @@ enum class SinkWrite {
     Failed,
 };
 
-/// Pure classification of a sink write, mirroring `vc::WriteOutcome` for
-/// FFmpeg muxer returns. `QFile::write()` returns the byte count actually
-/// written and -1 on error, so both damage modes collapse to this one test.
+/// Pure classification of a sink write, mirroring `vc::WriteOutcome` for FFmpeg
+/// muxer returns: `QFile::write()` returns the byte count or -1, so both damage
+/// modes collapse to one test.
 [[nodiscard]] constexpr SinkWrite classifySinkWrite(qint64 written, qint64 wanted) {
     if (written < 0) return SinkWrite::Failed;
     return (written >= wanted) ? SinkWrite::Complete : SinkWrite::Short;
@@ -142,12 +138,10 @@ enum class PartOpenError {
     return "unknown";
 }
 
-/// User-facing wording for the self-inflicted failure reasons. Exported and
-/// pure so the text is asserted by a test instead of only appearing in a log
-/// nobody reads. Deliberately clip-id-free: these sentences are written to the
-/// durable runtime log (which gets attached to issues), and a clip id is an
-/// account-linked identifier. The item is identified by its state signal, not
-/// by log prose (T0109).
+/// User-facing wording for the self-inflicted failure reasons. Exported and pure
+/// so a test asserts the text. Deliberately clip-id-free: these go to the durable
+/// runtime log (attached to issues) and a clip id is an account-linked
+/// identifier — the item is identified by its state signal (T0109).
 [[nodiscard]] std::string byteCapReason(qint64 limitBytes, qint64 seenBytes);
 [[nodiscard]] std::string shortWriteReason(qint64 offsetBytes, qint64 wantedBytes,
                                            qint64 writtenBytes,
@@ -160,11 +154,10 @@ enum class PartOpenError {
 /// touch the network. Production uses the single adopted QNetworkAccessManager.
 using ReplyFactory = std::function<QNetworkReply*(const QNetworkRequest&)>;
 
-/// Injectable seam for the scratch sink. Production returns a QFile opened
-/// `WriteOnly|NewOnly` and locked; the test constructor may substitute any
-/// QIODevice, which is the only portable way to induce a *write* failure --
-/// filling a real filesystem is not something a unit test may do. The path
-/// argument is passed so an injected opener can still honour it.
+/// Injectable scratch sink. Production returns a QFile opened
+/// `WriteOnly|NewOnly` and locked; a test may substitute any QIODevice, the only
+/// portable way to induce a write failure (a unit test may not fill a disk). The
+/// path is passed so an injected opener can honour it.
 using PartOpener = std::function<std::unique_ptr<QIODevice>(const std::string& partPath)>;
 
 /// Bounded-concurrency FIFO download scheduler with automatic retry,
@@ -177,30 +170,24 @@ public:
     static constexpr int kMaxAttempts = 3;
     static constexpr const char* kPartSuffix = ".part";
 
-    /// Idle timeout applied to the media request, in milliseconds.
+    /// Idle (stall) timeout for the media request, in milliseconds.
     ///
-    /// Qt's own `DefaultTransferTimeoutConstant` is 30000, and its documented
-    /// semantics are "abort the transfer if *no data is exchanged*" -- the timer
-    /// is restarted on every chunk, so this is a stall deadline, NOT a total
-    /// transfer deadline. That distinction is the whole reason setting it here
-    /// is safe: a 200 MB clip on a slow link may take ten minutes of wall clock
-    /// and must not be killed for it, whereas a socket that has gone quiet for
-    /// 30 s is dead. 30 s also keeps the worst-case wedge bounded -- three
-    /// attempts of 30 s plus the 1 s + 4 s ladder puts a stuck slot back in the
-    /// pool inside ~95 s, where an unbounded wait never comes back at all.
+    /// Qt's `DefaultTransferTimeoutConstant` is 30000 and restarts on every chunk,
+    /// so it means "no data exchanged" — a stall deadline, NOT a total transfer
+    /// deadline. A 200 MB clip on a slow link must not be killed for taking ten
+    /// minutes, while a socket quiet for 30 s is dead. Worst-case wedge stays
+    /// bounded: three 30 s attempts plus the 1 s + 4 s ladder returns a stuck slot
+    /// inside ~95 s.
     ///
-    /// The complementary guard is the byte cap: this catches a dead socket,
-    /// and the cap catches a server that keeps trickling. Neither catches the
-    /// other, which is why both exist.
+    /// Complementary to the byte cap — this catches a dead socket, the cap catches
+    /// a trickling server. Neither catches the other.
     static constexpr int kDefaultTransferTimeoutMs = 30'000;
 
-    /// Hard ceiling on one item's bytes. A hostile or broken origin can stream
-    /// forever, and with `maxConcurrent_` at 3 an unbounded item is a disk-wedge
-    /// long before it is a memory problem. 256 MiB is ~13x the largest sane
-    /// payload this queue carries (an 8-minute 320 kbps track is 19.2 MB), so it
-    /// never fires on legitimate media, while still capping the worst case at
-    /// 768 MiB across the default concurrency. Configurable because a caller
-    /// rendering lossless masters legitimately needs a different ceiling; zero
+    /// Hard ceiling on one item's bytes: a broken origin can stream forever, and
+    /// at `maxConcurrent_` 3 an unbounded item disk-wedges long before it is a
+    /// memory problem. 256 MiB is ~13x the largest sane payload (an 8-minute
+    /// 320 kbps track is 19.2 MB), so it never fires on legitimate media and caps
+    /// the worst case at 768 MiB. Lossless masters need a different ceiling; zero
     /// disables the cap.
     static constexpr qint64 kDefaultMaxBytesPerItem = 256LL * 1024 * 1024;
 
@@ -211,7 +198,7 @@ public:
     /// Test constructor: replies come from the injected factory only.
     explicit DownloadQueue(ReplyFactory factory, QObject* parent = nullptr);
     /// Test constructor that also substitutes the scratch sink, so a write()
-    /// failure is reachable without a full disk. Default opener = production.
+    /// failure is reachable without filling a disk.
     DownloadQueue(ReplyFactory factory, PartOpener partOpener, QObject* parent = nullptr);
     ~DownloadQueue() override;
 
@@ -251,18 +238,15 @@ signals:
     void queueIdle();
 
 private:
-    /// Why an attempt is being torn down before the reply has finished. Kept on
-    /// the item rather than passed down because aborting a reply re-enters
-    /// through finished(), and the classification that must win there is ours,
-    /// not whatever error the transport happens to report.
+    /// Why an attempt is torn down before the reply finished. Kept on the item
+    /// because aborting re-enters through finished(), and the classification that
+    /// must win there is ours, not whatever error the transport reports.
     enum class AbortCause { None, ByteCap, ShortWrite, ShortDownload, Collision, OpenFailed };
 
     /// Shared by the containers and by every reply callback, which holds only a
-    /// `std::weak_ptr`. That is not a style preference: retire() drops the
-    /// containers' last reference on the same call that publishes a terminal
-    /// state, so a reply callback that arrives afterwards finds an expired weak
-    /// pointer and does nothing, instead of dereferencing freed memory. The
-    /// three connections in startItem outlive the Item by construction.
+    /// `std::weak_ptr`: retire() drops the last reference on the same call that
+    /// publishes a terminal state, so a late callback finds an expired pointer and
+    /// does nothing instead of dereferencing freed memory.
     struct Item {
         std::string clipId;
         std::string url;
@@ -271,16 +255,14 @@ private:
         int attempts{0}; // completed attempts (failures consumed)
         int progressPercent{-1};
         qint64 bytesReceived{0}; // bytes this queue accepted from the reply
-        /// Bytes the transfer promised for this attempt: the downloadProgress
-        /// total when the transport reported one, else Content-Length at
-        /// finalize time. 0 means no total was ever known -- the one shape the
-        /// short-body guard must NOT fail.
+        /// Bytes promised for this attempt: the downloadProgress total when
+        /// reported, else Content-Length at finalize. 0 means no total was ever
+        /// known — the one shape the short-body guard must NOT fail.
         qint64 expectedTotal{0};
         bool finishing{false}; // swallow further callbacks for this reply
         /// True only between a successful exclusive open and the next rename.
-        /// Every `.part` removal is gated on this, so the queue can only ever
-        /// delete scratch space it created -- a path someone else holds a lock
-        /// on is not ours to unlink.
+        /// Every `.part` removal is gated on it, so the queue only ever deletes
+        /// scratch space it created — a locked path is not ours to unlink.
         bool ownsPart{false};
         AbortCause abortCause{AbortCause::None};
         std::string abortReason;
@@ -298,8 +280,7 @@ private:
     void pump();
     void startItem(const std::shared_ptr<Item>& item);
     /// Claims the scratch path and produces the sink. Reclaim-vs-collide is
-    /// resolved here, not by the caller; `item.abortReason` carries the
-    /// user-facing sentence for a failure.
+    /// resolved here; `item.abortReason` carries the user-facing sentence.
     std::expected<std::unique_ptr<QIODevice>, PartOpenError> openPart(Item& item);
     void onData(Item& item);
     void onProgress(Item& item, qint64 received, qint64 total);
@@ -311,8 +292,8 @@ private:
     /// Closes and removes the `.part`, if and only if this queue created it.
     void dropPart(Item& item);
     /// Records a self-inflicted cause and aborts the reply, letting finished()
-    /// apply the right state. Aborting is how the reply is torn down; it is
-    /// never the classification. Only valid once item.reply is set.
+    /// apply the state. Aborting is the teardown, never the classification. Only
+    /// valid once item.reply is set.
     void failItem(Item& item, AbortCause cause, std::string reason);
     void finishCancelled(Item& item, QNetworkReply& reply);
     void finalizeSuccess(Item& item, QNetworkReply& reply);
@@ -330,8 +311,8 @@ private:
     bool idleEmitted_{true};
     std::mt19937 rng_{std::random_device{}()};
 
-    // FIFO order preserved in pending_; waiting_ holds items inside their
-    // exponential-backoff delay; active_ holds open network transfers.
+    // pending_ is FIFO; waiting_ holds items inside their backoff delay; active_
+    // holds open transfers.
     std::deque<std::shared_ptr<Item>> pending_;
     std::vector<std::shared_ptr<Item>> waiting_;
     std::vector<std::shared_ptr<Item>> active_;

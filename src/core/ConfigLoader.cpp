@@ -1,8 +1,8 @@
 #include "ConfigLoader.hpp"
 #include <fstream>
 #include <system_error>
-// Q_OS_WIN must be known before the platform block below, so this is explicit
-// rather than inherited from whatever Qt header happens to be included first.
+// Q_OS_WIN must be known before the platform block below, so include it
+// explicitly rather than relying on another Qt header.
 #include <QtGlobal>
 #include "Config.hpp"
 #include "ConfigParsers.hpp"
@@ -27,11 +27,10 @@ namespace vc {
 
 namespace {
 
-/// Flush a file's contents to stable storage so a crash immediately after the
-/// rename cannot leave a half-written config behind. std::ofstream exposes no
-/// fsync and no handle, so the path is reopened instead: both flush primitives
-/// require write access, and neither flag below truncates or writes anything --
-/// the bytes are already in the page cache from the ofstream that just closed.
+/// Flush to stable storage so a crash just after the rename cannot leave a
+/// half-written config. std::ofstream exposes no fsync or handle, so reopen the
+/// path: both primitives need write access, and neither flag truncates or writes
+/// (the bytes are already in the page cache).
 void flushToDisk(const fs::path& path) {
 #ifdef Q_OS_WIN
     // FlushFileBuffers fails with ERROR_ACCESS_DENIED on a read-only handle.
@@ -50,9 +49,8 @@ void flushToDisk(const fs::path& path) {
         LOG_WARN("Config save: could not flush {}: error {}", path.string(),
                  static_cast<int>(flushError));
 #else
-    // fsync(2) is specified to fail with EBADF on a descriptor that is not
-    // open for writing, so this must be O_WRONLY -- and must NOT carry
-    // O_TRUNC, which would empty the file we are about to rename into place.
+    // fsync(2) fails EBADF on a non-write descriptor, so O_WRONLY is required — and
+    // O_TRUNC must not be, since it would empty the file we are about to rename.
     const int fd = ::open(path.c_str(), O_WRONLY);
     if (fd < 0) {
         LOG_WARN("Config save: could not reopen {} to flush it: errno {}",
@@ -68,10 +66,9 @@ void flushToDisk(const fs::path& path) {
 #endif
 }
 
-/// Rename `temp` over `dest`, replacing an existing destination where the
-/// platform insists on being told. std::filesystem::rename is atomic on POSIX,
-/// but on Windows it fails when the destination exists -- which broke every
-/// settings save after the very first one.
+/// Rename `temp` over `dest`, replacing where the platform must be told:
+/// std::filesystem::rename is atomic on POSIX but fails on Windows when the
+/// destination exists, which broke every settings save after the first.
 bool replaceFile(const fs::path& temp, const fs::path& dest,
                  std::error_code& ec) {
 #ifdef Q_OS_WIN
@@ -100,9 +97,8 @@ void discardTemp(const fs::path& temp) {
                  temp.string(), ec.message());
 }
 
-/// The runtime paths that only the first-run branch of loadDefault resolves.
-/// A config file that cannot be parsed leaves them empty, which is not a usable
-/// default state, so both paths funnel through here.
+/// The runtime paths only the first-run branch of loadDefault resolves. An
+/// unparseable config leaves them empty, which is unusable, so both funnel here.
 void resolveFirstRunPaths(Config& config) {
     const auto dataDir = file::dataDir();
     config.visualizerMut().presetPath = file::presetsDir();
@@ -117,10 +113,9 @@ Result<void> ConfigLoader::load(Config& config, const fs::path& path) {
         auto tbl = toml::parse_file(path.string());
 
         if (auto gen = tbl["general"].as_table()) {
-            // toml::table_view::get() returns a raw pointer that is nullptr for
-            // a missing key, so the old `get("debug")->value_or(false)` was a
-            // null dereference on any config with a [general] table but no
-            // debug key. contains()/operator[] is the null-safe spelling.
+            // toml::get() returns nullptr for a missing key, so
+            // `get("debug")->value_or(false)` null-dereferenced on any [general]
+            // table without `debug`. contains()/operator[] is the null-safe form.
             bool debug = false;
             if (auto* flag = (*gen)["debug"].as_boolean())
                 debug = flag->get();
@@ -144,15 +139,11 @@ Result<void> ConfigLoader::load(Config& config, const fs::path& path) {
         return Result<void>::err(std::string("Config parse error: ") +
                                  err.what());
     } catch (const std::exception& err) {
-        // Backstop, not a second parser path. A hand-edited value used to throw
-        // from deep inside a conversion -- Color::fromHex used std::stoi, which
-        // throws std::invalid_argument on a 6- or 8-character non-hex value
-        // (`accent_color = 'zzzzzz'`), and that escaped a
-        // catch(toml::parse_error) to terminate the app. It no longer throws:
-        // parseHexColor in util/Color.cpp is allocation-free and returns a
-        // Result, and Color::fromHex is a shim over it that logs the defect.
-        // This catch stays because the next conversion someone adds can throw
-        // too, and a diagnostic beats a dead process. Note load() is not
+        // Backstop, not a second parser path: a hand-edited value used to throw from
+        // a conversion (Color::fromHex's std::stoi on `accent_color = 'zzzzzz'`),
+        // escaping catch(toml::parse_error) and killing the process. parseHexColor is
+        // now allocation-free and returns a Result, but a future conversion can
+        // still throw, and a diagnostic beats a dead process. load() is not
         // transactional: sections parsed before the throw are already applied.
         LOG_ERROR("Failed to read config {}: {}", path.string(), err.what());
         return Result<void>::err(std::string("Failed to read config: ") +
@@ -184,12 +175,10 @@ Result<void> ConfigLoader::loadDefault(Config& config) {
         if (auto loaded = load(config, defaultPath))
             return loaded;
 
-        // A config that cannot be parsed must not leave empty runtime paths
-        // behind -- the caller continues on in-memory defaults, and an empty
-        // preset path or recording directory is not a usable default state.
-        // The bad file is deliberately NOT overwritten here: it may be
-        // hand-recoverable, and the debounced autosave will replace it once
-        // the user changes anything.
+        // An unparseable config must not leave empty runtime paths: the caller
+        // continues on in-memory defaults, and an empty preset path or recording
+        // directory is not usable. The bad file is deliberately NOT overwritten — it
+        // may be hand-recoverable, and the autosave replaces it on the next change.
         LOG_ERROR("Config at {} is unreadable - continuing with defaults; it will be rewritten on the next settings save",
                   defaultPath.string());
         resolveFirstRunPaths(config);
@@ -197,10 +186,8 @@ Result<void> ConfigLoader::loadDefault(Config& config) {
         return Result<void>::ok();
     }
 
-    // Probe for an installed system template before generating one. Only
-    // distro packaging on Linux ships the template at a fixed FHS path; on
-    // other platforms there is no guaranteed location, so skip straight to
-    // the generated default instead of probing a path that cannot exist.
+    // Probe for an installed template first: only Linux distro packaging ships one
+    // at a fixed FHS path, so elsewhere go straight to the generated default.
 #ifdef __linux__
     // Note: fs::path is not a literal type, so this cannot be constexpr.
     const fs::path systemDefault =
@@ -263,8 +250,8 @@ Result<void> ConfigLoader::save(const Config& config, const fs::path& path) {
         }
         file << tbl;
         file.flush();
-        // Close before replacing anything: a partially flushed stream renamed
-        // over the real config is exactly the corruption this dance prevents.
+        // Close before replacing: a partially flushed stream renamed over the real
+        // config is exactly the corruption this prevents.
         const bool complete = static_cast<bool>(file);
         file.close();
         if (!complete) {
@@ -275,9 +262,8 @@ Result<void> ConfigLoader::save(const Config& config, const fs::path& path) {
         }
     }
 
-    // Owner-only rather than the 0644 a default umask produces. The config no
-    // longer carries a credential, but it does carry a stable install
-    // identifier, and a settings file has no reason to be world-readable.
+    // Owner-only, not the 0644 a default umask gives: no credential any more, but a
+    // stable install identifier, which has no business being world-readable.
     std::error_code permEc;
     fs::permissions(tempPath,
                     fs::perms::owner_read | fs::perms::owner_write, permEc);

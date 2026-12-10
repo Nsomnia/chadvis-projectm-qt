@@ -1,37 +1,21 @@
-/**
- * @file AppearanceSettings.qml
- * @brief Theme selector and colour picker — the whole Appearance panel.
- *
- * A theme is a definition, not two loose colours. This panel has two halves and
- * they mean different things:
- *
- *   1. THEME — pick one of the built-ins. Selecting previews it live; Apply
- *      commits it. Preview and commit are separate because a theme repaints
- *      every token in the window, and a user who picks the wrong one should be
- *      able to back out without having saved a choice they did not make.
- *
- *   2. COLOUR — pick a custom accent or background. This commits immediately.
- *      It does not need a separate apply step, because the picker already has
- *      Cancel: the drag is undone by closing the popup, so a committed edit is
- *      one the user has already finished.
- *
- * Using a colour makes the active theme `custom`. That is deliberate — it is
- * what "I changed something" means — and it inherits the colours of the theme
- * it was derived from, so editing gruvbox's accent leaves gruvbox's text ramp
- * in place instead of snapping to a bare derivation.
- *
- * T0047/T0183. The panel previously held two AppTextFields whose `text` was
- * bound to `Theme.accent` — a `color` in a `string` field, which qmllint calls
- * `incompatible-type` and which yields a coerced string rather than hex. Those
- * fields were deleted rather than retyped, which left the panel with a swatch
- * and a label and no way to change anything. The hex fields below are
- * string→string (`Theme.toRgbaHex(color)` in, never `Theme.accent` into `text`),
- * and they are tracked with a Connections handler rather than a binding: a
- * TextField whose `text` is bound loses that binding the first time the user
- * types, and QML has no imperative way to put it back.
- *
- * @version 1.1.0
- */
+// Theme selector and colour picker — the whole Appearance panel.
+//
+// Two halves with different commit rules:
+//   1. THEME: selecting previews live, Apply commits. They are separate because
+//      a theme repaints every token, and a user who picks the wrong one should
+//      be able to back out without saving it.
+//   2. COLOUR: commits immediately, because the picker already has Cancel — the
+//      edit is undone by closing the popup, so a committed edit is a finished
+//      one. Using a colour makes the active theme `custom` and inherits the
+//      theme it came from, so editing gruvbox's accent leaves gruvbox's text
+//      ramp in place instead of snapping to a bare derivation.
+//
+// The panel once held two AppTextFields whose text was bound to Theme.accent: a
+// color in a string field, which qmllint calls incompatible-type and which
+// yields a coerced string, not hex. The hex fields below are string to string
+// (Theme.toRgbaHex in, never Theme.accent into text) and are tracked with a
+// Connections handler rather than a binding, because a bound TextField loses
+// its binding the first time the user types and QML cannot put it back.
 
 import QtQuick
 import QtQuick.Layouts
@@ -45,7 +29,7 @@ ColumnLayout {
 
     SectionHeader { text: "Appearance" }
 
-    // ── Theme ──────────────────────────────────────────────────────────────
+    // ── Theme ──
 
     GridLayout {
         Layout.fillWidth: true
@@ -63,11 +47,10 @@ ColumnLayout {
             id: themeCombo
             Layout.fillWidth: true
             Accessible.name: "Theme"
-            // The model is plain strings; currentIndex tracks the applied theme,
-            // not the last clicked one, so a preview that is cancelled snaps the
-            // combo back. -1 is a real state here: it means "none of these",
-            // which is what an unknown --theme value resolves to before the
-            // fallback chain runs.
+            // The model is display names; currentIndex tracks the applied theme,
+            // not the last click, so a cancelled preview snaps back. -1 is real
+            // here: an unknown --theme value resolves to none of these before
+            // the fallback chain runs.
             model: Theme.availableThemeIds().map(function (id) {
                 return Theme.themeDisplayName(id)
             })
@@ -89,7 +72,7 @@ ColumnLayout {
         visible: text.length > 0
     }
 
-    // ── Colour ─────────────────────────────────────────────────────────────
+    // ── Colour ──
 
     GridLayout {
         Layout.fillWidth: true
@@ -162,15 +145,12 @@ ColumnLayout {
         }
     }
 
-    // ── Contrast readout ──────────────────────────────────────────────────
+    // ── Contrast readout ──
     //
-    // T0189. This exists because the picker will happily let you set 1.4:1
-    // grey text and then tell you nothing, and "why is everything grey" is a
-    // bad afternoon. Two numbers, both measured live, both recomputed as the
-    // theme changes -- these are bindings, so they cannot drift.
-    //
-    // `surfaceRaised` is the surface the labels actually sit on; using
-    // `background` would flatter every number by a full step.
+    // The picker will happily accept 1.4:1 grey text and then say nothing, and
+    // why-is-everything-grey is a bad afternoon. Both numbers are bindings, so
+    // they cannot drift. surfaceRaised is the surface labels actually sit on;
+    // measuring against background would flatter every number by a full step.
 
     RowLayout {
         Layout.fillWidth: true
@@ -210,7 +190,7 @@ ColumnLayout {
 
         Text {
             text: Theme.formatContrast(Theme.accent, Theme.surfaceRaised)
-            // 3:1, not 4.5: the accent is a UI component outline (WCAG 1.4.11),
+            // 3:1, not 4.5: the accent is a component outline (WCAG 1.4.11),
             // not body text.
             color: Theme.contrastRatio(Theme.accent, Theme.surfaceRaised) >= 3.0
                    ? Theme.success : Theme.warning
@@ -229,7 +209,7 @@ ColumnLayout {
         wrapMode: Text.WordWrap
     }
 
-    // ── Buttons ────────────────────────────────────────────────────────────
+    // ── Buttons ──
 
     RowLayout {
         spacing: Theme.spacingSmall
@@ -262,28 +242,21 @@ ColumnLayout {
         wrapMode: Text.WordWrap
     }
 
-    /**
-     * The theme id to commit. Empty means "whatever is applied right now", so a
-     * panel that was never touched does not rewrite the stored value on Apply.
-     */
+    /// The id to commit. Empty means whatever is applied now, so an untouched
+    /// panel does not rewrite the stored value on Apply.
     property string pendingThemeId: ""
 
-    /**
-     * Commit. Writes the theme id only — the colours are already persisted by
-     * Theme.commit(), which every apply path goes through.
-     */
+    /// Writes the theme id only; the colours are already persisted by
+    /// Theme.commit(), which every apply path goes through.
     function apply() {
         SettingsBridge.themeName = pendingThemeId.length > 0
                                    ? pendingThemeId
                                    : Theme.currentThemeId
     }
 
-    /**
-     * The combo follows the applied theme. `currentIndex` is set imperatively
-     * from the id rather than bound to a computed index, because the model is
-     * display names and Theme reports ids — a binding between the two would need
-     * a lookup that silently does nothing when the id is not in the list.
-     */
+    // currentIndex is set imperatively from the id rather than bound, because
+    // the model holds display names and Theme reports ids: a binding between the
+    // two needs a lookup that silently does nothing for an id not in the list.
     Component.onCompleted: {
         pendingThemeId = Theme.currentThemeId
         syncThemeCombo()

@@ -1,0 +1,21 @@
+2026-12-04T17:40Z T0502 CHANGE comment-only cleanup across 135 files in src/
+
+Proved per file by a token-stream diff against HEAD with comments removed and
+string/char literals atomic: 135/135 identical, so no code, literal or directive
+changed. Script used: a local scratch verifier (not committed).
+
+Comment lines before -> after, by area:
+  src/suno        2105 -> 1288  (worst: SunoEndpoints.hpp 583 -> 432)
+  src/suno+auth   2958 -> 2141  (SunoLibraryMutations.hpp 348 -> 186)
+  src/recorder    ~2663 -> ~1473 (VideoRecorderFFmpeg.cpp 524 -> 359)
+  src/audio+lyrics 2938 -> 1751 (LoudnessAnalysis.hpp 492 -> 205, LyricTiming.hpp 539 -> 337)
+  src/core util visualizer qml_bridge 3491 -> 2359
+  src/qml         1426 -> 911  (Theme.qml 264 -> 130)
+
+Kept: every [T1]/[LEAD]/[VERIFY] label and capture date, request/response shapes,
+never/do-not rules, threading/lifetime/ordering contracts, measured numbers,
+FFmpeg/Qt/projectM quirks. Removed: restated code, commented-out code, dated
+status diaries, banner rules, machine-local ~/ paths, duplicate rationale.
+
+Not verified: no cmake/ninja/Qt6 in this environment, so nothing was compiled or
+linted. T0503 owns the build gate.

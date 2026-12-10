@@ -2,33 +2,20 @@
  * @file VisualizerWindow.hpp
  * @brief Qt Window for the visualizer.
  *
- * This file defines the VisualizerWindow class which manages the Qt window
- * lifecycle, OpenGL context creation, input events, and timers. It delegates
- * the actual rendering to VisualizerRenderer.
+ * Manages the Qt window, its OpenGL context, input events and timers; rendering
+ * is delegated to VisualizerRenderer.
  *
  * @section Embedding
- * This window is never a top-level window.  `Application` constructs it with
- * no parent and hands the pointer to the QML `WindowContainer` in
- * `src/qml/views/VideoView.qml`; Qt's container then parents the embedded
- * QWindow to the QQuickWindow (`QQuickWindowContainer::updatePolish` calls
- * `QWindow::setParent`) and re-lays it out from the item rect on every
- * polish.  Two consequences have already produced dead code, so do not add
- * more without re-reading this:
- *
- * - `showFullScreen()` is inert on a container child, and the nav rail,
- *   header, footer, overlay and karaoke layers are QML siblings in the same
- *   scene that would stay on screen regardless.  Fullscreen is therefore
- *   owned by the QML `ApplicationWindow` (`src/qml/main.qml`) alone.
- * - A container child is not the activated window, so `keyPressEvent` is not
- *   a dependable input path.  The preset bindings it still carries are kept
- *   only because `R` (random preset) and `L` (lock preset) have no QML
- *   equivalent, and unprovable unreachability is not a reason to drop a
- *   capability.  Do not treat them as the primary binding path — `main.qml`
- *   owns the QML-side `Shortcut`s.
- *
- * @section Dependencies
- * - Qt GUI (QWindow, QOpenGLContext)
- * - VisualizerRenderer
+ * Never a top-level window: `Application` constructs it parentless and hands it to
+ * the QML `WindowContainer` in `src/qml/views/VideoView.qml`, which parents it to
+ * the QQuickWindow and re-lays it out on every polish. Two consequences have
+ * already produced dead code, so read this before adding more:
+ * - `showFullScreen()` is inert on a container child, and the nav/header/footer/
+ *   overlay/karaoke layers are QML siblings that stay visible regardless.
+ *   Fullscreen belongs to the QML `ApplicationWindow` in `src/qml/main.qml`.
+ * - A container child is not the activated window, so `keyPressEvent` is not a
+ *   dependable input path. Its preset bindings stay only because `R` (random) and
+ *   `L` (lock) have no QML equivalent; `main.qml` owns the real `Shortcut`s.
  *
  * @section Patterns
  * - Composition: Owns VisualizerRenderer.

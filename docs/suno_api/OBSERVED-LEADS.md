@@ -8,72 +8,41 @@
 
 ## Preamble — this file is not a contract
 
-Nothing in this file is a supported contract, a client contract, or an
-implementation source. Every row here is a research lead. It exists so that the
-canonical master can stay a spec instead of a junk drawer, and so that the next
-capture attempt has a written target list.
+Every row here is a research lead — not a contract, not a client contract, not an
+implementation source. The file keeps the master a spec rather than a junk drawer and
+gives the next capture attempt a written target list. The governing rule is the master's
+`[LEAD]` definition ([`ENDPOINT-INVENTORY.md`](ENDPOINT-INVENTORY.md) §1.1): a path from
+any scan, dump, old inventory, reconstruction, prose or another client's source, usable
+for research and capture planning only.
 
-The governing rule is the master's own `[LEAD]` definition, copied verbatim from
-[`ENDPOINT-INVENTORY.md`](ENDPOINT-INVENTORY.md) section 1.1:
-
-> **Meaning:** Found in a JS/HTML scan, raw endpoint dump, old inventory,
-> reconstructed path, prose without a direct capture, or another client's source.
-> An unlabeled old row is always a lead.
-> **Permitted use:** Research and capture planning only.
-
-Therefore:
-
-- **Never a stable contract.** No client may depend on a row here behaving the
-  way its Method, Auth, or Purpose column suggests.
-- **Never an implementation source.** No row here authorizes a constant, a
-  request builder, a QML action, or a retry policy. `src/` is not evidence.
-- **Never wire it without a direct capture.** Promotion requires the
-  [promotion criteria](#promotion-criteria) below to be met and the row to be
-  added to the master with its own evidence label.
-- **Nothing here was promoted by being moved.** Extraction is not promotion. The
-  evidence label on each row is exactly the label it carried in the master.
+- **No row is a stable contract**, whatever its Method, Auth or Purpose column implies.
+- **No row is an implementation source**: none authorizes a constant, request builder,
+  QML action or retry policy. `src/` is not evidence.
+- **Nothing is wired without a direct capture**, per the
+  [promotion criteria](#promotion-criteria).
+- **Nothing was promoted by being moved here**: each row keeps its master label.
 
 ### Why this file exists: the "old inventory" pattern
 
-Read the Evidence column before reading anything else. A large share of these
-rows cite **`old inventory`** as their *only* source — for example
-`` `[LEAD]` old inventory ``, with no scan, capture, or prose of its own.
+Many rows cite **`old inventory`** as their *only* source. The master declares older
+topic prose and superseded inventories non-authoritative (§1.2, item 6), so these rows
+transcribe a document the master already rejects, in a copy of unrecorded provenance:
+most of this file is a rumour of a rumour. Row counts measure historical scraping
+breadth, not supported surface; a path here may never have responded, existed on a
+current host, or been reachable by any account. Treat an old-inventory-only row as a
+*question for the server*, not a route to call.
 
-The master declares older topic prose and superseded inventories non-authoritative
-(section 1.2, item 6). So these rows **transcribe a document the master already
-declares superseded**, in a second-hand copy whose own provenance is unrecorded.
-That is the single most important thing to know about this file: most of it is
-a rumour of a rumour.
-
-Consequences to keep in mind while reading:
-
-- Row counts here are a rough measure of historical scraping breadth, not of
-  current API surface, and definitely not of supported surface.
-- A path appearing here is not evidence that the path ever responded, that it
-  ever existed on a current host, or that it is reachable by any account.
-- The correlation between "cited old inventory" and "zero capture evidence" is
-  near total. Treat an old-inventory-only row as a *question to put to the
-  server*, not as a route to call.
-
-Rows whose source is a **raw scan**, **loose normalized scan**, **current
-endpoint constants**, or **current endpoint map** are better sourced than
-old-inventory rows, but none of them is a capture either. In particular
-`current endpoint constants` means "`src/suno/SunoEndpoints.hpp` says so", which
-is an implementation mirror and explicitly not evidence.
-
-A third citation family exists: **third-party source** rows, contributed by
-another client's implementation and reviewed in
-[`THIRD-PARTY-IMPLEMENTATIONS.md`](THIRD-PARTY-IMPLEMENTATIONS.md). They are
-`[LEAD]` like everything else here — another client's traffic is not evidence —
-and each carries the source name, its pinned commit SHA, and the review date
-inline. A third-party row's Method column is reconstructed, hence the trailing
-`?`, and its Purpose column paraphrases the source's claim, nothing more.
+**Raw scan**, **loose normalized scan**, **current endpoint constants** and **current
+endpoint map** rows are better sourced, still not captures; `current endpoint constants`
+means "`src/suno/SunoEndpoints.hpp` says so" — an implementation mirror, not evidence.
+**Third-party source** rows (reviewed in
+[`THIRD-PARTY-IMPLEMENTATIONS.md`](THIRD-PARTY-IMPLEMENTATIONS.md)) are `[LEAD]` too,
+with source, pinned SHA and date inline; their Method is reconstructed (hence `?`).
 
 ## Evidence-label legend
 
-The label authority is
-[`ENDPOINT-INVENTORY.md`](ENDPOINT-INVENTORY.md) section 1.1. This file does not
-define, extend, or reinterpret a label.
+Label authority: [`ENDPOINT-INVENTORY.md`](ENDPOINT-INVENTORY.md) section 1.1. This
+file does not define, extend or reinterpret a label.
 
 | Label | Meaning (master section 1.1) | Where it belongs |
 |---|---|---|
@@ -81,27 +50,22 @@ define, extend, or reinterpret a label.
 | `[LEAD]` | Found in a scan, raw endpoint dump, old inventory, reconstructed path, prose without a direct capture, or another client's source. An unlabeled old row is always a lead. | Here, as a capture target. |
 | `[VERIFY]` | Sources conflict, or one part of the route contract is not captured. | Here, with the conflict recorded in the master's conflict register (Appendix A). |
 
-Trailing-`?` method notation, `Bearer?`, and path-spelling sensitivity carry the
-master's section 1.1 meaning unchanged. A `?` on a method means the method came
-from prose or reconstruction, not from a capture.
+Trailing-`?`, `Bearer?` and path-spelling sensitivity keep the master's section 1.1
+meaning: a `?` means the value came from prose or reconstruction, not a capture.
 
 ### `Implemented` column
 
-Route tables in this file carry the master's `Implemented` enum, defined in
-[`ENDPOINT-INVENTORY.md`](ENDPOINT-INVENTORY.md) section 1.3:
+The master's `Implemented` enum ([`ENDPOINT-INVENTORY.md`](ENDPOINT-INVENTORY.md)
+section 1.3):
 
 - `wired` — the route constant exists **and** is referenced from `src/`
 - `declared-unused` — the constant exists in `src/suno/SunoEndpoints.hpp` but has
   zero references in `src/`
 - `not-in-code` — no constant exists; documented from a scan or prose only
 
-`Implemented` records the state of *this repository's* code, which is not
-evidence of anything Suno serves. `declared-unused` is a code-hygiene fact, not a
-promotion. No row in this file may be `wired` for an auth reason: a route with
-capture evidence belongs in the master regardless of whether the client calls it.
-
-The flag-name and page-route tables below have no `Implemented` column at all,
-because they are not routes.
+`Implemented` describes *this repository's* code, never what Suno serves;
+`declared-unused` is code hygiene, not promotion. No row is `wired` for an auth reason.
+The flag-name and page-route tables have no `Implemented` column: they are not routes.
 
 ## 4.1 Billing and account commerce — leads
 
@@ -163,8 +127,8 @@ Master section: 4.2.
 
 ### 4.2.1 Deleted: the `/api/me/*` v1 + v2 transcription block
 
-The master previously carried 33 consecutive `[LEAD]` rows transcribed verbatim
-from the old inventory — `/api/me/`, `/api/me/v2`, `/api/me/v2/cover-art`,
+The master previously carried 33 consecutive `[LEAD]` rows transcribed from the old
+inventory — `/api/me/`, `/api/me/v2`, `/api/me/v2/cover-art`,
 `/api/me/v2/history`, `/api/me/v2/hooks`, `/api/me/v2/personas`,
 `/api/me/v2/playlists`, `/api/me/v2/studio-projects`, `/api/me/v2/trash`,
 `/api/me/v2/workspaces`, `/api/me/cover-art`, `/api/me/external_accounts`,
@@ -177,15 +141,13 @@ from the old inventory — `/api/me/`, `/api/me/v2`, `/api/me/v2/cover-art`,
 `/api/me/trash`, `/api/me/workspaces`, and `/api/me/studio-projects` — every one
 of them sourced to `old inventory` and nothing else.
 
-That block was **deleted outright** on 2026-09-26 rather than moved here, because
-it had zero capture evidence, zero independent source, and zero value as a
-capture target: the paths are a flat alphabetical dump of one superseded
-inventory, with no observed method, auth, or schema even claimed. Reproducing 33
-more rows here would only make this file look authoritative.
+That block was **deleted outright** on 2026-09-26 rather than moved here: zero
+capture evidence, zero independent source, zero value as a capture target — a flat
+alphabetical dump of one superseded inventory with no observed method, auth or schema.
+33 more rows here would only make this file look authoritative.
 
-Recorded here as a deletion, not a lead. If a future capture ever surfaces a
-genuine `/api/me/*` contract, it enters the master as a new `[T1]` row; the old
-inventory's spellings are not a prior to match against.
+Recorded as a deletion, not a lead. A future genuine `/api/me/*` contract enters the
+master as a new `[T1]` row; the old spellings are not a prior to match against.
 
 ## 4.3 Projects and Studio — leads
 
@@ -223,18 +185,16 @@ Master section: 4.3. The four captured project routes stay in the master.
 | `?` | `/api/studio/project_revision/{revision_id}/clone` | Bearer? | Clone a Studio project revision | `[LEAD]` 2026-09 bundle corpus | not-in-code |
 | `?` | `/api/studio/{project_id}/version/{version_id}` | Bearer? | Studio project version | `[LEAD]` 2026-09 bundle corpus | not-in-code |
 
-The last two rows are `[VERIFY]` because the artifact itself is ambiguous: a
+The last two rows are `[VERIFY]` because the artifact is ambiguous: an
 `/api/studio/` prefix on an API host may be a page route, and `/api/studio/{slug}`
-was reconstructed from a colon-form scan artifact. Do not normalize either into
-an API call.
+is a colon-form scan artifact. Do not normalize either into an API call.
 
 ## 4.4 Generation, lyrics, prompts, and analysis — leads
 
-Master section: 4.4. All captured generation, captcha, lyrics-project, prompt,
-and analysis routes stay in the master. Generation **submission** is additionally
-disabled in the client for a separate reason — the CAPTCHA token flow and durable
-processing contract are unimplemented — which is an implementation decision, not
-an evidence statement.
+Master section: 4.4. Captured generation, captcha, lyrics-project, prompt and analysis
+routes stay in the master. Generation **submission** is additionally disabled in the
+client because the CAPTCHA token flow and durable processing contract are unimplemented
+— an implementation decision, not an evidence statement.
 
 | Method | Path | Auth | Purpose | Evidence | Implemented |
 |---|---|---|---|---|---|
@@ -290,10 +250,9 @@ an evidence statement.
 | `?` | `/api/prompts/suggestions/contextual` | Bearer? | Contextual prompt suggestions | `[LEAD]` 2026-09 bundle corpus | not-in-code |
 | `?` | `/api/processed_clip/{processed_clip_id}/waveform-aggregates` | Bearer? | Waveform aggregates for a processed clip | `[LEAD]` 2026-09 bundle corpus | not-in-code |
 
-`/api/gen/{id}/convert_wav/` and `/api/gen/{id}/wav_file/` are the two rows where
-the client holds constants that exist only because the endpoint mirror carried
-them. They are `declared-unused` and must stay unused: WAV conversion is a
-disabled surface, and the master records no capture for it.
+`/api/gen/{id}/convert_wav/` and `/api/gen/{id}/wav_file/` exist as constants only
+because the endpoint mirror carried them. They are `declared-unused` and stay unused:
+WAV conversion is a disabled surface with no capture.
 
 ## 4.5 Library, feed, search, and playlists — leads
 
@@ -335,11 +294,10 @@ stay in the master.
 | GET? | `/api/trending/` | Bearer? | Trending clips feed (playlist-like); bare root of the carried metaplaylist route | `[LEAD]` third-party `sunox` @ `8a20930d` (2026-10-27) | not-in-code |
 | GET? | `/api/living_radio/{station_id}/song-list` | Bearer? | Living-radio station song list | `[LEAD]` third-party `sunox` @ `8a20930d` (2026-10-27) | not-in-code |
 
-The search rows are the worst offenders in this file: six of them claim a
-server-side search surface that **no reviewed capture supports**. The master
-records that `searchText` was never observed in any feed request, so a client
-must filter locally. Do not treat these rows as a licence to add a remote search
-field.
+The search rows are the worst offenders: six claim a server-side search surface that
+**no reviewed capture supports**. The master records that `searchText` was never
+observed in any feed request, so a client filters locally. These rows are not a licence
+to add a remote search field.
 
 ## 4.6 Clips, media, download, upload, and processing — leads
 
@@ -407,18 +365,17 @@ three-leg audio upload stay in the master.
 | POST? | `/api/video_gen/history` | Bearer? | Generated cover-art batch history | `[LEAD]` third-party `sunox` @ `8a20930d` (2026-10-27) | not-in-code |
 
 The three download rows (`/api/download/clip/{clip_id}`,
-`/api/download/sample-pack/{clip_id}`, `/api/studio/clip/{clip_id}/download`)
-are the download-preparation/authorization family the master keeps separate from
-the captured `media_urls[]` playback array (ENDPOINT-INVENTORY.md section 5.3
-and its conflict register). Their existence is a capture target; their shape,
-their host, and the host a returned signed URL points at are unknown here. None
-of the three may be added to `src/suno/CapturedHosts.cpp`.
+`/api/download/sample-pack/{clip_id}`, `/api/studio/clip/{clip_id}/download`) are the
+download-preparation/authorization family the master keeps separate from the captured
+`media_urls[]` playback array (ENDPOINT-INVENTORY.md section 5.3 and its conflict
+register). Their existence is a capture target; their shape, their host, and the host a
+returned signed URL points at are unknown. **None may be added to
+`src/suno/CapturedHosts.cpp`.**
 
-The four `/api/uploads/...` spelling pairs are deliberately preserved as separate
-rows with no aliasing. Trailing-slash differences and the
-`/api/uploads/video` vs `/api/uploads/video/` split are recorded in the master's
-conflict register (Appendix A); a capture must select one spelling before either
-is used.
+The four `/api/uploads/...` spelling pairs stay separate with no aliasing. The
+trailing-slash differences and the `/api/uploads/video` vs `/api/uploads/video/` split
+are in the master's conflict register (Appendix A); a capture must select one spelling
+before either is used.
 
 ## 4.7 Persona, custom models, and voice — leads
 
@@ -447,11 +404,10 @@ Master section: 4.7. The captured pending-custom-model route stays in the master
 | GET | `/api/voice-verification/{verification_id}` | Bearer | Poll a verification; terminal `status:"approved"` | **promoted `[T1]` 2026-11-06**, persona HAR; master §5.15 | constant-only |
 | GET? | `/api/processed_clip/{processed_clip_id}` | Bearer? | Processed vocal status/preview; distinct from the waveform-aggregates lead above | `[LEAD]` third-party `sunox` @ `8a20930d` (2026-10-27) | not-in-code |
 
-Every row in this table is gated on an **entitlement** that no capture
-establishes. The master records that no plan matrix, verification requirement,
-per-account model limit, or voice-clone availability statement is canonical
-without a current capture. Capturing the route would not by itself prove an
-account may use it.
+Every row in this table is gated on an **entitlement** no capture establishes. No plan
+matrix, verification requirement, per-account model limit or voice-clone availability
+statement is canonical without a current capture; capturing the route would not by
+itself prove an account may use it.
 
 ## 4.8 Social, sharing, comments, notifications, and rights — leads
 
@@ -499,11 +455,10 @@ notification-read routes stay in the master.
 | GET? | `/api/profiles/listen-history` | Bearer? | Listen history for a profile | `[LEAD]` third-party `sunox` @ `8a20930d` (2026-10-27) | not-in-code |
 | POST? | `/api/profiles/block` | Bearer? | Block a profile | `[LEAD]` third-party `sunox` @ `8a20930d` (2026-10-27) | not-in-code |
 
-Three separate rows here are **mutations described with a `GET?` method**
-(`/api/profiles/follow`, `/api/comment/{id}/reaction` aside,
-`/api/share/event`, `/api/clips/*` in 4.6). The method is a transcription
-artifact, not an invitation. Mutation-by-GET is not trusted; a capture must show
-the real method before any of these is called.
+Several rows here are **mutations described with a `GET?` method**
+(`/api/profiles/follow`, `/api/share/event`, and `/api/clips/*` in 4.6). The method is a
+transcription artifact, not an invitation: a capture must show the real method before
+any of these is called.
 
 ## 4.9 Feature gates, telemetry, app chrome, and experimental — leads
 
@@ -530,15 +485,15 @@ master.
 | POST? | `/api/personalization/settings` | Bearer? | Update personalization (My Taste) settings; only the GET is captured in the master | `[LEAD]` third-party `sunox` @ `8a20930d` (2026-10-27) | not-in-code |
 
 `/api/cms/paywall/plan-options` exists only because a loose scan produced
-`/marketplace/api/cms/paywall/plan-options` and the frontend prefix was stripped
-back to `/api/...`. That normalization is documented in the master; it is a
-reconstruction, not an observation.
+`/marketplace/api/cms/paywall/plan-options` and the frontend prefix was stripped to
+`/api/...`. That normalization is documented in the master: a reconstruction, not an
+observation.
 
 ### 4.9.1 Client feature-flag names — localStorage keys, not routes
 
 **These are not routes and must never be called, parsed, or sent.** They are
-client-side flag and cache key names observed in scans. Evidence: **scan output
-only. Zero capture evidence, zero server contract, zero authorization meaning.**
+client-side flag and cache key names seen in scans: **scan output only, zero capture
+evidence, zero server contract, zero authorization meaning.**
 
 | Flag/cache name family | Observed names |
 |---|---|
@@ -549,25 +504,22 @@ only. Zero capture evidence, zero server contract, zero authorization meaning.**
 | Cache bypasses | `bypass_hook_feed_caches`, `bypass_unified_feed_caches` |
 | Statsig cache | `statsig.cached.evaluations.*` |
 
-The `*` suffixes are wildcard prefixes preserved from the scan, not glob
-patterns to expand. They are listed to be ignored, not resolved.
+The `*` suffixes are wildcard prefixes preserved from the scan, not glob patterns to
+expand. They are listed to be ignored, not resolved.
 
-**Forcing a client-side flag is not proof that the backend has enabled a route,
-plan, model, or entitlement.** A cached Statsig evaluation is a stale local
-cache of a server decision; it is not the decision. No client may read these keys
-as permission, and none may be used to justify calling a `[LEAD]` route.
+**Forcing a client-side flag proves nothing about the backend.** A cached Statsig
+evaluation is a stale local copy of a server decision, not the decision. No client may
+read these keys as permission or use them to justify calling a `[LEAD]` route.
 
 ### 4.9.2 B-Side and Labs page-route leads — frontend pages, not API paths
 
-> **Do not infer an underlying `/api/...` path from a page route.** A page route
-> is a browser navigation target. It says nothing about which API the page calls,
-> whether the API is `/api/...` at all, or whether either is authorized. A
-> `/b-side/...` path and a `/api/b-side/...` path are unrelated strings that
-> happen to share a name. Do not construct one from the other.
+> **Do not infer an `/api/...` path from a page route.** A page route is a browser
+> navigation target: it says nothing about which API the page calls, whether that API is
+> `/api/...` at all, or whether either is authorized. `/b-side/x` and `/api/b-side/x`
+> are unrelated strings that share a name. Do not construct one from the other.
 
-These are frontend page routes found in scans, not proven API contracts. All are
-`[LEAD]`; method is normally browser navigation (`GET`) and access may require a
-web session, entitlement, or internal role.
+Frontend page routes found in scans, not API contracts. All `[LEAD]`; method is normally
+navigation (`GET`), and access may need a web session, entitlement or internal role.
 
 | Family | Paths preserved from the corpus |
 |---|---|
@@ -583,10 +535,10 @@ web session, entitlement, or internal role.
 | Misc experiments | `/b-side/api-explorer`, `/b-side/banner`, `/b-side/bucket-viewer`, `/b-side/creators`, `/b-side/feature-flags`, `/b-side/hipster`, `/b-side/milo`, `/b-side/music-video`, `/b-side/onboarding-survey`, `/b-side/on-repeat`, `/b-side/orpheus`, `/b-side/reward-model`, `/b-side/sse-demo`, `/b-side/style-synth`, `/b-side/sunshine-list` |
 | Labs pages | `/labs/canvas`, `/labs/divisi`, `/labs/genre-wheel`, `/labs/listen-and-rank`, `/labs/live-radio`, `/labs/marketplace`, `/labs/milo`, `/labs/pedalboard`, `/labs/splashpad`, `/labs/suno-jr`, `/labs/suno-jr/beats`, `/labs/suno-jr/divvy`, `/labs/suno-jr/lullaby`, `/labs/suno-jr/playlists`, `/labs/suno-jr/visuals`, `/labs/suno-mania`, `/labs/turntable`, `/labs/turntable/{roomId}`, `/labs/verse` |
 
-`{slug*}` and `*` are preserved corpus wildcard shapes, not patterns to expand.
-Several of these pages are internal tooling (`/b-side/api-explorer`,
-`/b-side/feature-flags`, `/b-side/impersonate`, `/b-side/bucket-viewer`); their
-presence in a scan is not authorization to browse them, and none is a contract.
+`{slug*}` and `*` are preserved corpus wildcard shapes, not patterns to expand. Some
+are internal tooling (`/b-side/api-explorer`, `/b-side/feature-flags`,
+`/b-side/impersonate`, `/b-side/bucket-viewer`); appearing in a scan is not
+authorization to browse them, and none is a contract.
 
 ## 3.4 Auth and OAuth route catalog — leads
 
@@ -612,29 +564,25 @@ Master section: 3.4. The captured Clerk and social rows stay in the master.
 | GET? | `/auth/verify` | Clerk context | Auth verification page | `[LEAD]` scan | not-in-code |
 
 `/v1/client/verify` and `/v1/verify` are separate routes and separate conflicts. The
-`/v1/client/verify` row was removed from this table on 2026-09-28: a directly
-reviewed 2026-08-25 export resolved its method to `POST` and its purpose to a
-captcha-gated Clerk session heartbeat, so it is now `[T1]` and owned by the
-master. `/v1/verify` remains unobserved and stays in the master's conflict
-register. Do not merge them, and do not use `/v1/client/verify` as a
-bearer-refresh or generic preflight — a `204` with no body cannot carry a
-bearer, which is now proven rather than merely prudent.
+`/v1/client/verify` row was removed on 2026-09-28: a reviewed 2026-08-25 export
+resolved it to `POST`, purpose captcha-gated Clerk session heartbeat, so it is now `[T1]`
+and owned by the master. `/v1/verify` stays unobserved in the master's conflict
+register. Do not merge them, and never use `/v1/client/verify` as a bearer-refresh or
+generic preflight — a `204` with no body cannot carry a bearer.
 
-The `?_method=PATCH` row is a trap worth naming: it reuses the *captured*
-`/v1/client` path with an unobserved transport method. The fact that
-`GET /v1/client` is `[T1]` says nothing about a PATCH-shaped mutation. Do not
-synthesize that request.
+The `?_method=PATCH` row reuses the *captured* `/v1/client` path with an unobserved
+transport method: `GET /v1/client` being `[T1]` says nothing about a PATCH-shaped
+mutation. Do not synthesize that request.
 
-The `/auth/*` and `/oauth-redirect*` rows are **web page routes**, not API
-paths — same warning as section 4.9.2 applies.
+The `/auth/*` and `/oauth-redirect*` rows are **web page routes**, not API paths — same
+warning as section 4.9.2.
 
 ## 4.10 Orpheus leads
 
-No Orpheus request/response contract is canonical. Every row below is research
-material only. The only cited sources are the old B-Side prose, the current
-endpoint constants in `src/suno/SunoEndpoints.hpp`, and the old inventory — and
-`src/suno/SunoEndpoints.hpp` is an **implementation mirror, which is not
-evidence**. Neither is a capture.
+No Orpheus request/response contract is canonical; every row below is research material
+only, cited from old B-Side prose, the current endpoint constants in
+`src/suno/SunoEndpoints.hpp`, or the old inventory. The endpoint mirror is **not
+evidence**, and none of these is a capture.
 
 | Method | Path on claimed Modal host | Auth | Claimed purpose | Evidence | Implemented |
 |---|---|---|---|---|---|
@@ -644,88 +592,74 @@ evidence**. Neither is a capture.
 | POST? | `/api/v1/chat/completions` | Unconfirmed | Claimed OpenAI-compatible completion | `[VERIFY]` old inventory claim only | not-in-code |
 | GET? | `/api/v1/models` | Unconfirmed | Claimed model listing | `[VERIFY]` old inventory claim only | not-in-code |
 
-The two `declared-unused` rows are held as `ORCHESTRATOR_CHAT` and
-`ORCHESTRATOR_HISTORY` in the endpoint mirror, joined to the claimed Modal base
-rather than the Studio base. Holding a constant is not a contract: it exists so
-the mirror matches the scan, and it must stay unreferenced. Orpheus is
-disabled in the client regardless of any local UI flag.
+The two `declared-unused` rows are `ORCHESTRATOR_CHAT` and `ORCHESTRATOR_HISTORY` in the
+endpoint mirror, joined to the claimed Modal base rather than the Studio base. Holding a
+constant is not a contract: it exists so the mirror matches the scan and must stay
+unreferenced. Orpheus is disabled in the client regardless of any local UI flag.
 
 ### 4.10.1 Orpheus model-name disclaimer
 
-The names `orpheus-0.1` through `orpheus-0.5`, "OpenAI-compatible," chat-driven
-generation, auto mode, and canvas semantics are `[LEAD]` claims. They are not
-a supported API, a verified model catalog, or a client contract.
+The names `orpheus-0.1` through `orpheus-0.5`, "OpenAI-compatible", chat-driven
+generation, auto mode and canvas semantics are `[LEAD]`: not a supported API, verified
+model catalog or client contract.
 
-This disclaimer is retained deliberately, because the model names are the most
-persuasive and most misleading part of the Orpheus material. A version-numbered
-model family reads like a server fact and is actually scan text. Do not surface
-these names in a UI model list, do not send them in a generation request, and do
-not treat their existence as evidence that the other four rows are real.
+The disclaimer stays because the model names are the most persuasive and most misleading
+part of the material: a version-numbered family reads like a server fact and is scan
+text. Do not surface these names in a UI model list, send them in a generation request,
+or treat them as evidence that the other four rows are real.
 
 ## Promotion criteria
 
-A row in this file becomes eligible for the master only when **all** of the
-following hold. A row that fails any of them stays here.
+A row reaches the master only when **all** of these hold; otherwise it stays here.
 
-1. **A direct request/response item exists** and was reviewed by a human, not
-   inferred from a bundle, a log filename, prose, or another row. A client-side
-   constant, a decoded route string, a cached Statsig evaluation, or an
-   `old inventory` citation does **not** satisfy this criterion, no matter how
-   confident it reads.
-2. **The exact method is captured** — no `GET?`/`POST?` reconstruction, and no
-   `_method` override that was not itself observed on the wire. If sources still
-   disagree, the row stays `[VERIFY]`.
-3. **The exact host and path spelling are captured**, including trailing slash
-   and query-key names. A spelling variant from a scan is not the captured
-   spelling. If two spellings remain unreconciled, both stay separate rows.
-4. **The auth requirement is captured**, not inferred: which of the bearer,
-   `Device-Id`, `Browser-Token`, `Origin`/`Referer`, `User-Agent`, or Clerk
-   cookies the route actually received. "Bearer is plausible" is not captured
-   auth.
-5. **The content type is captured** for any request with a body. JSON, form
-   encoding, and multipart are not interchangeable and must not be assumed.
-6. **A redacted request and response shape is recorded** — field names, types,
-   and status, with values omitted. A method-only observation is not enough for
-   a mutation; record what the response looked like too.
-7. **Provenance is recorded**: capture timestamp, source filename, SHA-256, and
-   a hash manifest entry in [`raw/README.md`](raw/README.md). The raw artifact
-   itself stays outside the repository if it carries secrets.
+1. **A human-reviewed request/response item exists** — not a bundle, log filename, prose
+   or another row. A client constant, decoded string, cached Statsig evaluation or
+   `old inventory` citation does **not** qualify, however confident it reads.
+2. **The exact method is captured** — no `GET?`/`POST?`, no unobserved `_method` override.
+   Disagreeing sources leave the row `[VERIFY]`.
+3. **Exact host and path spelling captured**, including trailing slash and query keys. A
+   scan variant is not the captured spelling; unreconciled spellings stay separate rows.
+4. **The auth requirement is captured**: which of bearer, `Device-Id`, `Browser-Token`,
+   `Origin`/`Referer`, `User-Agent` or Clerk cookies the route received. "Plausible" is
+   not captured.
+5. **The content type is captured** for any request with a body; JSON, form and multipart
+   are not interchangeable.
+6. **A redacted request and response shape is recorded** — field names, types, status,
+   values omitted. Method-only is not enough for a mutation.
+7. **Provenance is recorded**: capture timestamp, source filename, SHA-256 and a hash
+   manifest entry in [`raw/README.md`](raw/README.md). A raw artifact carrying secrets
+   stays outside the repository.
 
-Promotion then means: add the row to the master's relevant catalog table with its
-`[T1]` label, cite the capture and its date, and delete the row here. The
-`[T1]` label is assigned **per observed contract**, not per route: a capture of
-one variant of a path does not promote its siblings, its other methods, or its
-neighbouring paths in the same bundle.
+Promotion means adding the row to the master's catalog with its `[T1]` label, citing the
+capture and date, and deleting it here. `[T1]` is assigned **per observed contract**, not
+per route: one variant does not promote its siblings, other methods or neighbouring paths.
 
-Conversely, a capture can also **retire** a row. If a directly captured request
-returns a 404 on a route listed here, that is evidence the row is dead, not
-evidence that the spelling was wrong. Record the 404 in the master's error
-section (section 6) and drop the row.
+A capture can also **retire** a row: a directly captured 404 on a listed route means the
+row is dead, not that the spelling was wrong. Record the 404 in the master's error section
+(section 6) and drop the row.
 
 ## Related live documents
 
 - [`ENDPOINT-INVENTORY.md`](ENDPOINT-INVENTORY.md) — the sole API-spec master:
-  evidence labels, precedence, hosts, request conventions, `[T1]` route catalog,
-  capture-backed contracts, error/status limits, and runtime notes.
-- [`OAUTH_REDIRECT_ANALYSIS.md`](OAUTH_REDIRECT_ANALYSIS.md) — the observed
-  Google web request sequence, the Clerk cookie families relevant to it, and the
-  binding native-callback gate. Consult it before anything in section 3.4.
-- [`raw/README.md`](raw/README.md) — provenance, SHA-256 hashes, and handling
-  rules for evidence. Never cite it as a contract.
+  labels, precedence, hosts, conventions, `[T1]` catalog, contracts, error limits.
+- [`OAUTH_REDIRECT_ANALYSIS.md`](OAUTH_REDIRECT_ANALYSIS.md) — the Google web request
+  sequence, the relevant Clerk cookie families and the native-callback gate; read it
+  before anything in section 3.4.
+- [`raw/README.md`](raw/README.md) — provenance, SHA-256 hashes, evidence handling.
+  Never cite it as a contract.
 - [`MCP.md`](MCP.md) — the official Suno MCP Beta record; TODO.md T0356/T0357.
 
 ---
 
 ## §Web route manifest — suno.com page router (`[LEAD]`, 2026-10-31)
 
-Source: `_sentryRouteManifest` in suno.com's own page JavaScript (user-supplied
-paste, 2026-10-31). **Page routes, not API routes** — this is the web app's
-router table and says nothing about request/response contracts. Recorded here
-because the OAuth-related landings and feature-surface pages plan captures.
+Source: `_sentryRouteManifest` in suno.com's page JavaScript (2026-10-31). **Page
+routes, not API routes**: the web app's router table, silent on request/response
+contracts. Recorded because the OAuth landings and feature-surface pages plan captures.
 A bundle string is a lead, never evidence (AGENTS.md).
 
-**OAuth-relevant landings** (5 redirects + Clerk callback — T0356's browser leg
-may land a user on these instead of 127.0.0.1):
+**OAuth-relevant landings** (5 redirects + Clerk callback; T0356's browser leg may land
+a user on these instead of `127.0.0.1`):
 
 - `/oauth-redirect`, `/oauth-redirect-v2`, `/oauth-redirect-custom`,
   `/oauth-redirect-staff` — four redirect landing pages.
@@ -735,8 +669,8 @@ may land a user on these instead of 127.0.0.1):
 - `/link-account`, `/auth/session-recovery`, `/auth/verify`, `/auth/birthday`,
   `/auth/error`.
 
-**Feature surfaces that imply API surface worth capture planning**
-(each page names a capability; the API routes behind them are separate leads):
+**Feature surfaces worth capture planning** — each page names a capability; the API
+behind it is a separate lead:
 
 - `/stem-separation`, `/remaster/:slug` — stem/remaster UI in the main nav.
 - `/remix-welcome`, `/create/v2`, `/create/visuals`, `/create/voice`, `/v6` —
@@ -754,11 +688,10 @@ may land a user on these instead of 127.0.0.1):
 - `/chat/:slug` — chatroom pages (a `suno_chat` route exists in the endpoint
   dumps already).
 
-**Not recorded here as routes**: the ~90 `/b-side/*` staff paths — already
-excluded on purpose (T0146, disclosure material only). The manifest confirms
-they exist; existence changes nothing about the exclusion.
+**Not recorded as routes**: the ~90 `/b-side/*` staff paths, excluded on purpose
+(T0146, disclosure material only). The manifest confirms they exist; existence changes
+nothing about the exclusion.
 
-**Funnel terms** (`[LEAD]`, marketing prose): `/first-listen`, `/braylon`,
-`/banoffee`, `/template-webpage` — internal codenames/launch pages, no product
-value identified.
+**Funnel terms** (`[LEAD]`, marketing prose): `/first-listen`, `/braylon`, `/banoffee`,
+`/template-webpage` — internal codenames and launch pages, no product value identified.
 

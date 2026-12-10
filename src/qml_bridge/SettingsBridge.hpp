@@ -22,26 +22,21 @@ class QMediaDevices;
 namespace qml_bridge {
 
 /**
- * @brief SettingsBridge provides access to core engine settings from QML.
+ * @brief Core engine settings for QML.
  *
- * All setters automatically trigger a debounced auto-save (2s delay).
- * Call save() explicitly for immediate persistence (e.g. on app quit).
+ * Setters debounce an auto-save (2s); call save() for immediate persistence.
  */
 class SettingsBridge : public QObject,
                        public QmlSingletonBridge<SettingsBridge, SingletonPolicy::CachedQmlParented> {
 
-// The CRTP mixin constructs this singleton via its private
-// constructor; grant only the exact instantiation access.
+// The CRTP mixin constructs this singleton; grant only that instantiation.
 friend class QmlSingletonBridge<SettingsBridge, SingletonPolicy::CachedQmlParented>;
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
 
-    // Build metadata. SettingsBridge is the app-level bridge — it already owns
-    // keyboard bindings and UI state, i.e. facts about the application rather
-    // than about one engine subsystem — so the version belongs here. It is a
-    // build-time fact from version.txt, NOT a persisted setting, hence CONSTANT
-    // with no setter and no auto-save.
+    // Build metadata, not a persisted setting: CONSTANT, no setter, no auto-save.
+    // This is the app-level bridge, so the version belongs here.
     Q_PROPERTY(QString version READ version CONSTANT)
 
     // Audio Settings
@@ -49,20 +44,17 @@ friend class QmlSingletonBridge<SettingsBridge, SingletonPolicy::CachedQmlParent
     Q_PROPERTY(int audioSampleRate READ audioSampleRate WRITE setAudioSampleRate NOTIFY audioSampleRateChanged)
     // Output device by description, or "default" for the system default.
     Q_PROPERTY(QString audioDevice READ audioDevice WRITE setAudioDevice NOTIFY audioDeviceChanged)
-    // Selectable descriptions, always led by the system-default entry. Populated
-    // from QMediaDevices::audioOutputs() and kept current by its
-    // audioOutputsChanged signal, so plugging in headphones updates the list.
+    // Selectable descriptions, always led by the system default. From
+    // QMediaDevices::audioOutputs(), kept current by audioOutputsChanged.
     Q_PROPERTY(QStringList audioDevices READ audioDevices NOTIFY audioDevicesChanged)
     Q_PROPERTY(bool audioDevicesAvailable READ audioDevicesAvailable NOTIFY audioDevicesChanged)
-    // Always non-empty. Why the device combo is disabled, or that a change is
-    // saved for the next start rather than applied live. A control that cannot
-    // do what it looks like it does has to say so.
+    // Always non-empty: why the device combo is disabled, or that a change applies
+    // on the next start. A control that cannot do what it looks like must say so.
     Q_PROPERTY(QString audioDeviceNotice READ audioDeviceNotice NOTIFY audioDeviceNoticeChanged)
-    // Last engine failure. Mirrors AudioEngine::errorSignal, whose empty string
-    // is the documented "recovered" value.
+    // Last engine failure, mirroring AudioEngine::errorSignal (empty = recovered).
     Q_PROPERTY(QString audioError READ audioError NOTIFY audioErrorChanged)
-    // What the output is actually running: device, conversion window, requested
-    // rate against the device's range, and the observed sink rate.
+    // What the output actually runs: device, conversion window, requested vs device
+    // rate, observed sink rate.
     Q_PROPERTY(QString audioOutputStatus READ audioOutputStatus NOTIFY audioOutputStatusChanged)
 
     // Visualizer Settings
@@ -102,36 +94,22 @@ friend class QmlSingletonBridge<SettingsBridge, SingletonPolicy::CachedQmlParent
     Q_PROPERTY(QString sunoToken READ sunoToken WRITE setSunoToken NOTIFY sunoTokenChanged)
     Q_PROPERTY(QString sunoDownloadPath READ sunoDownloadPath WRITE setSunoDownloadPath NOTIFY sunoDownloadPathChanged)
 
-    // Appearance (T0047). The QML side treats these as the source of truth for
-    // what to paint with, and reads them back through SettingsBridge rather
-    // than holding its own copy -- two copies of a colour that is supposed to
-    // persist is how it silently stops persisting.
+    // Appearance (T0047): QML reads these back through the bridge rather than
+    // keeping its own copy — two copies of a persisted colour drift apart.
     Q_PROPERTY(QString accentColor READ accentColor WRITE setAccentColor NOTIFY accentColorChanged)
     Q_PROPERTY(QString backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged)
 
-    // T0190. The active theme id. This is the COMMIT; Theme.qml applies a theme
-    // without writing it, so the Settings selector can preview live and only
-    // persists when the user saves (THEME-ENGINE-PLAN.md §8.2). Never write this
-    // from the picker: picking a colour means "custom", and that is Settings'
-    // job to commit, not a side effect of a drag.
+    // T0190: the COMMIT of the active theme id. Theme.qml applies without writing,
+    // so the selector previews live and persists only on save (THEME-ENGINE-PLAN
+    // §8.2). Never write this from the picker.
     Q_PROPERTY(QString themeName READ themeName WRITE setThemeName NOTIFY themeNameChanged)
 
-    // T0192. The --theme CLI override. CONSTANT and session-only ON PURPOSE.
-    //
-    // It is a read-only mirror of a static, set by Application before the QML
-    // engine loads, for the same reason setAudioEngine() is static: the value
-    // has to exist before main.qml's Component.onCompleted runs, and threading it
-    // through registerBridges() would mean changing that signature for one
-    // string.
-    //
-    // It is deliberately NOT in ConfigParsers and NOT in the .inc table. The
-    // old code called applyOverride(opts.theme, CONFIG.ui().theme, ...), which
-    // writes straight into the live Config and is therefore persisted by the
-    // next save -- so every launch with `--theme nord` silently overwrote the
-    // user's saved theme. That was invisible while --theme did nothing. The
-    // moment the engine made it real it would have become a data-loss bug, so
-    // the fix is structural: the CLI value reaches the display and never
-    // reaches the file.
+    // T0192: the --theme override, CONSTANT and session-only on purpose.
+    // Mirrors a static set by Application before the QML engine loads (the value
+    // must exist before Component.onCompleted), and is deliberately not in
+    // ConfigParsers or the .inc table: applyOverride would persist it, so every
+    // `--theme nord` launch used to overwrite the saved theme. The CLI value
+    // reaches the display and never the file.
     Q_PROPERTY(QString sessionTheme READ sessionTheme CONSTANT)
 
     // UI State (persistent sidebar/accordion)
@@ -156,19 +134,13 @@ public:
     QString audioError() const { return m_audioError; }
     QString audioOutputStatus() const { return m_audioOutputStatus; }
 
-    /// Re-reads the whole [audio] section from the config and pushes it to the
-    /// live engine.
-    ///
-    /// Exists because audioBufferSize and audioSampleRate are generated from the
-    /// SettingsBridgeSettings.inc X-macro table, whose setters cannot run a
-    /// post-set hook, so QML calls this after changing either of them. Once a
-    /// real post-set hook exists in SettingMacros.hpp, both int setters can push
-    /// themselves and this can go.
+    /// Re-reads [audio] and pushes it to the live engine. Needed because the
+    /// X-macro setters (audioBufferSize, audioSampleRate) cannot run a post-set
+    /// hook; once SettingMacros.hpp has one, this can go.
     Q_INVOKABLE void applyAudioConfig();
 
-    /// Re-enumerates output devices. audioOutputsChanged() already covers
-    /// hot-plug; this is the manual retry for a platform that reported nothing
-    /// at startup.
+    /// Re-enumerate output devices: the manual retry for a platform that reported
+    /// none at startup (hot-plug is already covered).
     Q_INVOKABLE void refreshAudioDevices();
 
     // Visualizer
@@ -253,10 +225,9 @@ public:
     // Performance Presets
     Q_INVOKABLE void setPerformancePreset(const QString& preset);
     static void setSunoClient(vc::suno::SunoClient* client);
-    /// Hands the bridge the playback engine so an audio setting takes effect
-    /// immediately. Until BridgeRegistration::registerBridges() calls this, a
-    /// change is persisted and applied on the next start, and audioDeviceNotice
-    /// says exactly that rather than pretending otherwise.
+    /// Bind the playback engine so audio settings apply immediately. Until
+    /// registerBridges() calls this a change is persisted for the next start, and
+    /// audioDeviceNotice says so.
     static void setAudioEngine(vc::AudioEngine* engine);
 
 signals:
@@ -314,12 +285,11 @@ private:
     void refreshAudioDeviceList();
     void updateAudioDeviceNotice();
     void setAudioError(const QString& message);
-    /// Pushes the whole [audio] section to the engine, reverting the persisted
-    /// device name if the engine refuses it, so the setting on disk and the open
-    /// output can never disagree.
+    /// Push [audio] to the engine, reverting the persisted device name if refused,
+    /// so disk and the open output never disagree.
     void pushAudioConfigToEngine();
-    /// Whether @p device is one this platform currently reports, or the default
-    /// sentinel. Guards against persisting a name nothing can open.
+    /// Whether @p device is reported by this platform or is the default sentinel:
+    /// never persist a name nothing can open.
     [[nodiscard]] bool isSelectableAudioDevice(const QString& device) const;
 
     QTimer m_autoSaveTimer;
@@ -335,9 +305,8 @@ private:
 
     /// T0192. The --theme override for this process only. Empty = none.
     static QString s_sessionTheme;
-    /// Live QMediaDevices instance, kept only for audioOutputsChanged(). Null
-    /// until the first refresh, in which case hot-plug is simply not reported.
-    /// Parented to this bridge, so no manual teardown.
+    /// Kept only for audioOutputsChanged(). Null until the first refresh, when
+    /// hot-plug is simply not reported. Parented here; no manual teardown.
     QMediaDevices* m_mediaDevices{nullptr};
     QStringList m_audioDevices;
     bool m_audioDevicesAvailable{false};

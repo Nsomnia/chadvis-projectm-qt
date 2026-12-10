@@ -57,11 +57,10 @@ enum class EncoderPreset {
     Placebo     // For when you have a week to encode
 };
 
-/// The canonical encoder-preset slugs, in EncoderPreset declaration order.
-/// Single source of truth for presetName(), config parsing, render-job parsing
-/// and the Settings QML model -- the four used to keep separate hand-written
-/// lists (T0124), which is how `placebo` ended up missing from the UI while
-/// C++ accepted it. Index with static_cast<usize>(preset).
+/// The canonical encoder-preset slugs, in EncoderPreset declaration order. Single
+/// source of truth for presetName(), config parsing, render-job parsing and the
+/// Settings QML model — four hand-written lists that drifted until `placebo` was missing
+/// from the UI while C++ accepted it (T0124). Index with static_cast<usize>(preset).
 inline constexpr std::array<std::string_view, 10> kEncoderPresetSlugs = {
     "ultrafast", "superfast", "veryfast", "faster", "fast",
     "medium",    "slow",      "slower",   "veryslow", "placebo"};

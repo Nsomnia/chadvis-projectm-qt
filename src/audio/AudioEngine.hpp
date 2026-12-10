@@ -42,37 +42,31 @@ public:
 
     /// Builds the player/output graph and applies an audio configuration.
     ///
-    /// @param config The configuration to apply. Passing `std::nullopt` reads
-    ///        `Config::instance().audio()`. The default exists because
-    ///        Application::init() calls `init()` with no argument, and until it
-    ///        forwards CONFIG.audio() explicitly this fallback is the only route
-    ///        by which the parsed `[audio]` table and the --audio-device /
-    ///        --audio-buffer / --audio-rate overrides reach the sink at all.
-    ///        They were parsed, serialised, and then dropped.
+    /// nullopt reads Config::instance().audio(); the default exists because
+    /// Application::init() calls init() with no argument, and until it forwards
+    /// CONFIG.audio() explicitly this is the only route by which the [audio] table and the
+    /// --audio-device/--audio-buffer/--audio-rate overrides reach the sink at all.
     ///
-    /// Never fails on a bad device: a saved name whose device has since been
-    /// unplugged must not stop the app from starting, so the failure is logged,
-    /// emitted on errorSignal(), and reported in audioOutputStatus() while
-    /// playback falls back to the system default.
+    /// Never fails on a bad device: a saved name whose device was unplugged must not stop
+    /// the app starting, so the failure is logged, emitted on errorSignal() and reported in
+    /// audioOutputStatus() while playback falls back to the system default.
     Result<void> init(std::optional<AudioConfig> config = std::nullopt);
 
-    /// Re-applies a configuration to the live outputs and returns it as the
-    /// engine's own state. Call this when a setting changes at runtime.
+    /// Re-applies a configuration to the live outputs and returns it as the engine's own
+    /// state; call when a setting changes at runtime.
     ///
-    /// Only the device is a hard requirement: Qt 6's QAudioOutput is a
-    /// device+volume holder, with no output-period and no target-rate control
-    /// (setBufferSize()/setSampleRate() were removed with the Qt 5 redesign),
-    /// so `bufferSize` sizes the engine's conversion window and `sampleRate` is
-    /// validated against the device's reported range and logged.
+    /// Only the device is a hard requirement: Qt 6's QAudioOutput is a device+volume
+    /// holder with no output-period or target-rate control (setBufferSize()/setSampleRate()
+    /// went with the Qt 5 redesign), so bufferSize sizes the conversion window and
+    /// sampleRate is validated against the device range and logged.
     Result<void> applyAudioConfig(const AudioConfig& config);
 
     /// The configuration currently applied to the outputs.
     [[nodiscard]] const AudioConfig& audioConfig() const { return audioConfig_; }
 
-    /// Interleaved sample count the engine will convert per callback. Equals
-    /// pcm::conversionWindow(audioConfig().bufferSize). Atomic: written by
-    /// applyAudioConfig on the GUI thread and read by the sink callback thread
-    /// and by the status text.
+    /// Interleaved sample count converted per callback, i.e.
+    /// pcm::conversionWindow(bufferSize). Atomic: written on the GUI thread, read by the
+    /// sink callback thread and by the status text.
     [[nodiscard]] usize interleavedWindow() const {
         return scratchWindow_.load(std::memory_order_acquire);
     }
@@ -90,21 +84,18 @@ public:
         return formatErrorCount_.load(std::memory_order_relaxed);
     }
 
-    /// One-line description of what the output is actually running: device,
-    /// conversion window, requested rate against the device's range, and the
-    /// rate the sink has been observed to deliver. The observed rate is the
-    /// only honest answer to "what sample rate am I actually hearing", because
-    /// the platform, not this config, decides it.
+    /// One line on what the output is actually running: device, conversion window,
+    /// requested rate against the device range, and the rate the sink was observed to
+    /// deliver -- the only honest answer to "what am I actually hearing", since the
+    /// platform decides it.
     [[nodiscard]] QString audioOutputStatus() const { return outputStatus_; }
 
     /// One sink buffer through the conversion and reporting path.
     ///
-    /// Public so a headless test can exercise the callback-thread contract
-    /// without an audio device: on a multimedia build with only the native
-    /// backend nothing ever delivers QAudioBufferOutput (T0322), so the path
-    /// that this class's whole threading rule protects would otherwise be
-    /// unreachable from a test. Production calls it only from
-    /// onAudioBufferReceived().
+    /// Public so a headless test can exercise the callback-thread contract with no device:
+    /// on a multimedia build with only the native backend nothing delivers
+    /// QAudioBufferOutput (T0322), so the path this class's threading rule protects would be
+    /// untestable. Production calls it only from onAudioBufferReceived().
     void submitAudioBuffer(const QAudioBuffer& buffer) { processAudioBuffer(buffer); }
 
     void play();
@@ -132,10 +123,9 @@ signals:
     void durationChanged(Duration duration);
     void trackChanged();
 
-    /// A human-readable failure, and the documented recovery signal: an EMPTY
-    /// string means "the previous fault cleared", so a consumer can bind one
-    /// status line to it and render nothing when it is empty. No QML consumer
-    /// existed before, which is how an unplugged device produced silence with
+    /// A human-readable failure, and the documented recovery signal: an EMPTY string means
+    /// "the previous fault cleared", so one status line can render nothing when empty. No
+    /// QML consumer existed before, which is how an unplugged device produced silence with
     /// no log, no signal and no UI.
     void errorSignal(const std::string& error);
 
@@ -163,16 +153,14 @@ private slots:
     void emitPendingErrors();
 
 private:
-    /// Quiescent period after the last playlist mutation before the session M3U
-    /// is written. Playlist::changed fires once per added file, so writing on
-    /// every emission meant dropping 200 files onto the queue performed 200
-    /// full rewrites of the whole file on the GUI thread.
+    /// Quiescent period after the last playlist mutation before the session M3U is written:
+    /// Playlist::changed fires once per added file, so writing per emission meant 200 full
+    /// rewrites for a 200-file drop.
     static constexpr int kSessionSaveDebounceMs = 500;
 
-    /// A misbehaving sink delivers a callback every ~20 ms, so reporting every
-    /// dropped buffer would write 50 error lines a second until the disk fills.
-    /// The first failure and every kConversionErrorReportInterval-th after it
-    /// are reported; the counters above stay exact regardless.
+    /// A misbehaving sink delivers a callback every ~20 ms, so reporting every dropped
+    /// buffer would write 50 error lines a second. The first failure and every
+    /// kConversionErrorReportInterval-th after it are reported; the counters stay exact.
     static constexpr u64 kConversionErrorReportInterval = 100;
 
     void setupConnections(QMediaPlayer* player, QAudioBufferOutput* bufferOutput);
@@ -187,12 +175,11 @@ private:
     /// reporting a vanished configured device instead of keeping it silently.
     void reapplyAfterDeviceListChange();
 
-    /// Rebuilds outputStatus_ from the observed state and emits
-    /// audioOutputStatusChanged() if the text moved.
+    /// Rebuilds outputStatus_ and emits audioOutputStatusChanged() if the text moved.
     ///
-    /// GUI thread only: outputStatus_ is a QString, whose assignment is a
-    /// multi-word mutation, so building it while the audio callback thread is
-    /// running is a torn read. The callback posts postStatusRefresh() instead.
+    /// GUI thread only: outputStatus_ is a QString and its assignment is a multi-word
+    /// mutation, so building it while the callback thread runs is a torn read. The callback
+    /// posts postStatusRefresh() instead.
     void refreshOutputStatus();
 
     /// Queues refreshOutputStatus() on this object's thread.
@@ -203,11 +190,9 @@ private:
     /// callback-thread fault or recovery takes to a consumer.
     void postErrorSignal(std::string message);
 
-    /// Records a conversion failure and, subject to kConversionErrorReportInterval,
-    /// posts the report. Called on the audio callback thread, so it writes only
-    /// atomics: the log line and the signal are the queued half, which is why
-    /// nothing here formats, logs or emits.
-    /// @p count is the running total of that failure kind.
+    /// Records a conversion failure and, subject to kConversionErrorReportInterval, posts
+    /// the report. Runs on the audio callback thread, so it writes only atomics: the log
+    /// line and the signal are the queued half. @p count is the running total for that kind.
     void reportConversionFailure(const pcm::FormatError& error, u64 count, const char* kind);
 
     /// Writes the session M3U now. Only called by the debounce timer and by the
@@ -224,10 +209,9 @@ private:
     std::unique_ptr<QMediaPlayer> nextPlayer_;
     std::unique_ptr<QAudioOutput> nextAudioOutput_;
     std::unique_ptr<QAudioBufferOutput> nextBufferOutput_;
-    /// Live QMediaDevices instance, used only for its audioOutputsChanged()
-    /// signal. Forward-declared so this header does not pull QMediaDevices in for
-    /// every includer; ~AudioEngine() is out of line, which is where the
-    /// unique_ptr deleter sees the complete type.
+    /// Live QMediaDevices instance, only for its audioOutputsChanged() signal.
+    /// Forward-declared so this header does not pull QMediaDevices in; ~AudioEngine() is out
+    /// of line, where the unique_ptr deleter sees the complete type.
     std::unique_ptr<QMediaDevices> mediaDevices_;
 
     Playlist playlist_;
@@ -250,18 +234,15 @@ private:
     PlaybackState state_{PlaybackState::Stopped};
     f32 volume_{1.0f};
     bool autoPlayNext_{true};
-    /// Armed by onMediaStatusChanged for the automatic EndOfMedia advance, so
-    /// that one selection change resumes playback while a user skip or a queue
-    /// edit preserves a paused transport. Consumed by the first
-    /// onPlaylistCurrentChanged after it is set.
+    /// Armed by onMediaStatusChanged for the automatic EndOfMedia advance, so that one
+    /// selection change resumes playback while a user skip or queue edit keeps a paused
+    /// transport. Consumed by the first onPlaylistCurrentChanged after it is set.
     bool autoAdvance_{false};
-    /// Conversion destination, allocated ONCE at the maximum window
-    /// (pcm::kMaxInterleavedSamples) and never resized. processAudioBuffer()
-    /// runs on the sink's callback thread and takes a std::span into this
-    /// buffer, so a resize() from applyAudioConfig() on the GUI thread used to
-    /// reallocate it under that span -- a use-after-free (T0326). The spare
-    /// capacity is what makes the address stable for the engine's lifetime;
-    /// only scratchWindow_ changes with the configuration.
+    /// Conversion destination, allocated ONCE at pcm::kMaxInterleavedSamples and never
+    /// resized. processAudioBuffer() runs on the callback thread and holds a span into it,
+    /// so a resize() from applyAudioConfig() reallocated under that span -- a
+    /// use-after-free (T0326). The spare capacity keeps the address stable for the engine's
+    /// lifetime; only scratchWindow_ follows the configuration.
     std::vector<f32> scratchBuffer_;
     /// Samples of scratchBuffer_ the callback exposes this turn. Written by
     /// applyAudioConfig (release), read by the callback (acquire). Always
@@ -275,19 +256,17 @@ private:
     QString deviceDescription_;
     int deviceMinRate_{0};
     int deviceMaxRate_{0};
-    /// Rate the sink has actually delivered, learned from the first buffer.
-    /// Zero until one has arrived, which is what makes it an observation rather
-    /// than a restatement of the requested value. Written by the audio callback
-    /// thread.
+    /// Rate the sink has actually delivered, learned from the first buffer; zero until one
+    /// arrives, which is what makes it an observation and not a restatement. Written by the
+    /// audio callback thread.
     std::atomic<int> observedSinkRate_{0};
 
     /// The rendered status line. GUI thread only -- see refreshOutputStatus().
     QString outputStatus_;
 
-    /// postErrorSignal()'s payload, written on the audio callback thread and
-    /// drained by emitPendingErrors() on this object's thread. A queued call
-    /// carries no payload, so the strings wait here under a mutex instead of in
-    /// a captured functor (T0328).
+    /// postErrorSignal()'s payload, written on the audio callback thread and drained by
+    /// emitPendingErrors() on this object's thread: a queued call carries no payload, so the
+    /// strings wait here under a mutex instead of in a captured functor (T0328).
     std::mutex pendingErrorMutex_;
     std::vector<std::string> pendingErrors_;
 

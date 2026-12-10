@@ -54,26 +54,18 @@ class SunoBridge : public QObject,
             bool googleLoginAvailable READ googleLoginAvailable NOTIFY googleLoginAvailableChanged)
     Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
     Q_PROPERTY(int credits READ credits NOTIFY billingInfoChanged)
-    // A past-due subscription keeps answering `is_active`, so `credits` alone
-    // cannot tell a lapsed card from a healthy account. This is the one flag on
-    // /api/billing/info that is worth a property (app HAR 2026-11-26 [T1]).
+    // A past-due subscription still answers `is_active`, so `credits` alone cannot
+    // tell a lapsed card (app HAR 2026-11-26 [T1]).
     Q_PROPERTY(bool billingPastDue READ billingPastDue NOTIFY billingInfoChanged)
     Q_PROPERTY(QString planName READ planName NOTIFY billingInfoChanged)
     Q_PROPERTY(QString userName READ userName NOTIFY accountInfoChanged)
-    // Was CONSTANT, which was honest only while the getter was a literal
-    // `return false`. The verdict now depends on the server flag map that
-    // /api/session/ returns, and that arrives after the bridge exists — so
-    // CONSTANT would freeze the first (empty-map) answer and the fix would be
-    // invisible to every QML binding. NOTIFY is required for the change to be
-    // observable at all.
+    // NOTIFY, not CONSTANT: the verdict depends on the /api/session/ flag map,
+    // which arrives after the bridge exists.
     Q_PROPERTY(bool generationAvailable READ generationAvailable NOTIFY generationAvailableChanged)
-    // Generation, phase by phase. `generationCaptchaRequired` is the one the UI
-    // needs to branch on: this account's preflight answers `required: true`
-    // (captcha_version 2, Cloudflare Turnstile), so a submit without a token is
-    // refused by the server and must be explained, never retried blindly.
-    // Song-page detail: ancestry (what it is derived from), remix count, comments
-    // and similar clips. One map, filled section by section; an unreadable
-    // section is simply absent, never a blank that replaces the clip on screen.
+    // `generationCaptchaRequired` is what the UI branches on: preflight answers
+    // `required: true` (Cloudflare Turnstile), so a tokenless submit is refused.
+    // `clipDetail`: ancestry, remix count, comments, similar clips. An unreadable
+    // section is absent, never a blank that replaces the clip on screen.
     Q_PROPERTY(QVariantMap clipDetail READ clipDetail NOTIFY clipDetailChanged)
     Q_PROPERTY(QString generationState READ generationState NOTIFY generationStateChanged)
     Q_PROPERTY(QString generationError READ generationError NOTIFY generationErrorChanged)
@@ -81,20 +73,10 @@ class SunoBridge : public QObject,
                        generationCaptchaRequiredChanged)
     Q_PROPERTY(QString generationUnavailableReason READ generationUnavailableReason NOTIFY
                        generationAvailableChanged)
-    /// Every gated surface with its verdict and the reason it is held.
-    ///
-    /// This exists because `GateResolver::evaluateAll()` had **no caller** — it
-    /// was written for a diagnostics surface that did not exist, which made it
-    /// the most obvious first consumer and the least likely to be noticed as
-    /// dead. It is the honest answer to "why can't I use that": one row per
-    /// product surface, each naming the specific step of the six-step resolution
-    /// order holding it, instead of a silent omission.
-    ///
-    /// One `QVariantMap` per gate: `gate`, `title`, `area`, `status`,
-    /// `available`, `evidence`, `serverFlags`, `note`, `reason`. `status` is the
-    /// machine-readable verdict (`available` / `server-gated` /
-    /// `locally-disabled` / `evidence-blocked` / `excluded`) and `reason` is the
-    /// user-facing sentence, so a UI can filter on one and display the other.
+    /// Why each gated surface is held: one map per surface naming the resolution
+    /// step holding it. Keys: `gate`, `title`, `area`, `status` (`available` /
+    /// `server-gated` / `locally-disabled` / `evidence-blocked` / `excluded`),
+    /// `available`, `evidence`, `serverFlags`, `note`, `reason`.
     Q_PROPERTY(QVariantList gateStatuses READ gateStatuses NOTIFY gateStatusesChanged)
     Q_PROPERTY(QString generationStatus READ generationStatus NOTIFY generationStatusChanged)
     Q_PROPERTY(bool audioUploadBusy READ audioUploadBusy NOTIFY audioUploadChanged)
@@ -114,21 +96,16 @@ class SunoBridge : public QObject,
     Q_PROPERTY(
             bool notificationsLoading READ notificationsLoading NOTIFY notificationsLoadingChanged)
     Q_PROPERTY(QString notificationsError READ notificationsError NOTIFY notificationsErrorChanged)
-    /// The outcome of the last settled notification verb (`verb`, `outcome`,
-    /// `reason`), from `SunoNotificationService::notificationSettled`. Empty
-    /// until a verb settles. QML maps it to a fixed sentence; consumers must
-    /// not render `reason` or `verb` verbatim.
+    /// Last settled notification verb (`verb`, `outcome`, `reason`), empty until
+    /// one settles. QML maps it to a fixed sentence; never render its fields.
     Q_PROPERTY(QVariantMap lastSettle READ lastSettle NOTIFY lastSettleChanged)
-    /// Fixed user-facing sentence for the last settle, computed in C++ (empty
-    /// when the settle was accepted or nothing has settled yet). Computed
-    /// here rather than in QML: reading a member off a QVariantMap crashed
-    /// qmlcachegen during AOT compilation (Qt 6.12).
+    /// Fixed sentence for the last settle, empty when accepted or none. Computed
+    /// in C++ because reading a QVariantMap member crashed qmlcachegen AOT
+    /// (Qt 6.12).
     Q_PROPERTY(QString settleMessage READ settleMessage NOTIFY lastSettleChanged)
 
-    // ── Playlists (read side) ─────────────────────────────────────────────
-    // The list of the account's playlists, and the clips of the one the user
-    // opened. Reads only -- the write verbs already live on this singleton
-    // (`addClipsToPlaylist` and friends) and stay gated by T0011.
+    // ── Playlists (read side) ──
+    // Writes live on this singleton (`addClipsToPlaylist` and friends).
     Q_PROPERTY(QVariantList playlists READ playlists NOTIFY playlistsChanged)
     Q_PROPERTY(bool playlistsLoading READ playlistsLoading NOTIFY playlistsLoadingChanged)
     Q_PROPERTY(QString playlistsError READ playlistsError NOTIFY playlistsErrorChanged)
@@ -137,14 +114,9 @@ class SunoBridge : public QObject,
     Q_PROPERTY(QString openPlaylistName READ openPlaylistName NOTIFY playlistChanged)
     Q_PROPERTY(bool playlistHasMore READ playlistHasMore NOTIFY playlistHasMoreChanged)
 
-    /// Can this build change the library at all? Both layers must permit: the
-    /// client switch inside `SunoLibraryMutations` (off until a success response
-    /// is captured) and the owning `FeatureGate` verdict.
-    ///
-    /// Exists so a UI shows an *explained* disabled control. `clipSaved`/
-    /// `clipSaveRefused` established the per-subject result channel; this is its
-    /// read-only counterpart and it is what stops the mutation buttons from
-    /// being a well-built door to nowhere.
+    /// Both layers must permit: the `SunoLibraryMutations` client switch (off until
+    /// a success response is captured) and the owning `FeatureGate` verdict.
+    /// Read-only counterpart of the per-subject result channel.
     Q_PROPERTY(bool mutationsAvailable READ mutationsAvailable NOTIFY mutationsAvailableChanged)
     /// Names which of the two layers refused, and why. Never a bare "disabled".
     Q_PROPERTY(QString mutationsUnavailableReason READ mutationsUnavailableReason NOTIFY
@@ -171,7 +143,7 @@ public:
     bool isAuthenticated() const;
     QString googleLoginState() const;
     QString googleLoginError() const;
-    /// T0356(a): "idle" | "starting" | "waiting" | "authorized".
+    /// "idle" | "starting" | "waiting" | "authorized" (T0356a).
     QString sunoMcpSignInState() const;
     /// Empty unless the last MCP sign-in attempt failed; a safe sentence.
     QString sunoMcpSignInError() const;
@@ -183,9 +155,7 @@ public:
     QString generationState() const;
     QString generationError() const;
     bool generationCaptchaRequired() const;
-    /// Why generation is unavailable, naming which resolution step is holding it.
-    /// Exists so the disabled Generate button can explain itself instead of
-    /// being an unexplained dead control.
+    /// Why generation is unavailable, naming the resolution step holding it.
     QString generationUnavailableReason() const;
     QVariantList gateStatuses() const;
     QString generationStatus() const;
@@ -241,9 +211,8 @@ public slots:
     Q_INVOKABLE void refreshDiscover();
     Q_INVOKABLE void loadMoreDiscover();
     Q_INVOKABLE void refreshNotifications();
-    /// Re-read the account's playlists. Cheap, idempotent, GET-only.
-    /// Preflight, then submit. With no challenge outstanding this is the whole
-    /// gesture; with one, it emits `generationCaptchaRequired` and stops.
+    /// Preflight then submit; with a challenge outstanding it emits
+    /// `generationCaptchaRequired` and stops.
     Q_INVOKABLE void submitGeneration(const QString& prompt, const QString& tags,
                                       const QString& title, bool instrumental,
                                       const QString& model, const QString& captchaToken);
@@ -259,45 +228,30 @@ public slots:
     Q_INVOKABLE void loadClipDetail(const QString& clipId);
     Q_INVOKABLE void markAllNotificationsRead();
 
-    // ── Library & playlist mutations ──────────────────────────────────────
-    // Request bodies are built by `SunoLibraryMutations` from the captured
-    // contracts in docs/suno_api/ENDPOINT-INVENTORY.md §5.9. These are thin
-    // forwarders: no body is assembled here, so there is exactly one owner of
-    // the wire format.
-    //
-    // **There are deliberately no like/unlike invokables.**
-    // No captured request contract exists for either — see the header of
-    // SunoLibraryMutations.hpp and the named-absence block in
-    // SunoEndpoints.hpp. Adding one would require inventing a route.
-    // Trash/restore IS captured (UI-07 [T1]: GEN_TRASH + PLAYLIST_V2_TRASH)
-    // and is exposed below like every other verb.
-    //
-    // Every one of these is a no-op that settles as `refused` while
-    // `mutationsAvailable` is false, and each says why. Note that none of them
-    // returns a result synchronously: the per-subject signals below are the
-    // result channel, for the same reason `clipSaved` exists.
+    // ── Library & playlist mutations ──
+    // Thin forwarders: `SunoLibraryMutations` owns the wire format
+    // (ENDPOINT-INVENTORY §5.9), so no body is assembled here.
+    // No like/unlike invokables: no captured contract exists, so adding one would
+    // invent a route (SunoLibraryMutations.hpp, SunoEndpoints.hpp). Trash/restore
+    // is captured (UI-07 [T1]) and is exposed below.
+    // While `mutationsAvailable` is false each of these settles as `refused` with
+    // a reason. None returns synchronously: the per-subject signals below are the
+    // result channel.
     Q_INVOKABLE void setClipVisibility(const QString& clipId, bool isPublic);
     Q_INVOKABLE void setClipRemixPermission(const QString& clipId, bool canRemix);
     Q_INVOKABLE void setClipShowRemixes(const QString& clipId, bool showRemix);
-    /// `feedbackReason` is passed through verbatim. The capture establishes the
-    /// field's type and no member list, so nothing here validates it.
+    /// `feedbackReason` is passed through verbatim: the capture fixes the field's
+    /// type but names no members, so nothing here validates it.
     Q_INVOKABLE void setClipFeedback(const QString& clipId, const QString& reason);
-    /// Mints a share link server-side. **Nothing reads a URL out of the
-    /// response**, because no success response was ever captured — so this
-    /// reports that the request was accepted and the UI must not present a link.
+    /// Mints a share link server-side. No success response was captured, so
+    /// nothing reads a URL: the UI must not present a link.
     Q_INVOKABLE void shareClip(const QString& clipId, const QString& contentType);
     Q_INVOKABLE void setPlaylistMetadata(const QString& playlistId, const QString& name,
                                          const QString& description);
-    /// `updateType` is one of the four captured enum members, as a string:
-    /// `"add"`, `"remove"`, `"remove_by_id"`, `"reorder"`. Anything else is
-    /// refused rather than guessed — locally, before the mutation service is
-    /// consulted — and the refusal arrives on `playlistMutationSettled` as
-    /// outcome `refused`, naming the accepted members. Mapping an
-    /// unrecognised string onto any member would send a mutation the caller
-    /// never asked for.
-    ///
-    /// `metadata` is forwarded verbatim. Its contents were **not** captured, so
-    /// no key inside it is named or defaulted here.
+    /// `updateType` must be `"add"`, `"remove"`, `"remove_by_id"` or `"reorder"`;
+    /// anything else is refused locally (`playlistMutationSettled`, outcome
+    /// `refused`) rather than mapped onto a member the caller did not ask for.
+    /// `metadata` is forwarded verbatim: its contents were never captured.
     Q_INVOKABLE void updatePlaylistClips(const QString& playlistId, const QString& updateType,
                                          const QVariantMap& metadata);
     Q_INVOKABLE void addClipsToPlaylist(const QString& playlistId, const QStringList& clipIds);
@@ -305,8 +259,8 @@ public slots:
     Q_INVOKABLE void reorderPlaylistTracks(const QString& playlistId,
                                            const QVariantList& positions);
     Q_INVOKABLE void setPlaylistCoverImage(const QString& playlistId, const QString& imageId);
-    /// POST /api/gen/trash — UI-07 [T1] (ClipTrashRestore). Batch: one call,
-    /// one settled result (subject = first clip id). `trashed` false restores.
+    /// POST /api/gen/trash — UI-07 [T1]. Batch: one settled result, subject =
+    /// first clip id. `trashed` false restores.
     Q_INVOKABLE void setClipTrashed(const QStringList& clipIds, bool trashed);
     /// POST /api/playlist/v2/{id}/trash — UI-07 [T1] (PlaylistTrashV2).
     /// `trashed` false recovers. Preferred over the legacy 204 trash route.
@@ -330,12 +284,11 @@ signals:
     void googleLoginAvailableChanged();
     void authenticationFailed(const QString& reason);
     void modelsChanged();
-    /// The generation gate verdict (and therefore the reason string) may have
-    /// changed, because the server flag map arrived or the account went away.
+    /// Gate verdict (and reason string) changed: server flag map arrived or the
+    /// account went away.
     void generationAvailableChanged();
-    /// The full gate verdict list may have changed (session flag map arrived, or
-    /// the account went away). Separate from `generationAvailableChanged` so a
-    /// diagnostics surface does not have to couple to one gate's verdict.
+    /// Kept separate from `generationAvailableChanged` so a diagnostics surface
+    /// does not have to couple to one gate's verdict.
     void gateStatusesChanged();
     void generationStatusChanged();
     void clipDetailChanged();
@@ -361,67 +314,42 @@ signals:
     void playlistsLoadingChanged();
     void playlistsErrorChanged();
     void playlistClipsChanged();
-    /// The open playlist changed identity or name (opened, closed, or its first
-    /// page carried a different name than the list row did).
+    /// Open playlist changed identity or name (or its first page disagreed with
+    /// the list row).
     void playlistChanged();
     void playlistHasMoreChanged();
-    /// One clip's audio is on disk, tagged and sidecarred. The per-clip result
-    /// channel for a download: unlike downloadStatus, which is a single string
-    /// describing the most recent event, this fires for every clip of a batch
-    /// and carries the path that was written.
+    /// One clip's audio is on disk, tagged and sidecarred. Fires per clip of a
+    /// batch, unlike the single `downloadStatus` string.
     void clipSaved(const QString& clipId, const QString& savedPath);
-    /// One clip was REFUSED, with the reason, carrying the id.
-    ///
-    /// The counterpart `clipSaved` was missing. Without it a batch refusal
-    /// collapses into a single aggregate error string with no id attached, so a
-    /// UI cannot tell which clips failed and every rejected card sits on
-    /// "Saving" forever while one of them silently did nothing. `reason` is the
-    /// download layer's own sentence — including the server's download
-    /// entitlement decision — passed through verbatim rather than summarised.
+    /// One clip was REFUSED, with the id. Without this a batch refusal collapses
+    /// into one id-less string and the rejected card sits on "Saving" forever.
+    /// `reason` is the download layer's own sentence, passed through verbatim.
     void clipSaveRefused(const QString& clipId, const QString& reason);
 
-    /// One transfer reached a TERMINAL, unsuccessful state -- failed or
-    /// cancelled -- carrying the clip id.
-    ///
-    /// T0168. The bridge already emits `clipSaved` with an id, and
-    /// `clipSaveRefused` with an id; this is the third terminal arm. A transfer
-    /// that dies mid-flight produces neither, so the only channel left was the
-    /// single `downloadStatus` string, which names the clip by TITLE. The view
-    /// parsed that title back out and matched it by exact equality against
-    /// `clip.title`, so a rename or a duplicate title attributed one clip's
-    /// failure to another. `state` is the `DownloadState` value as an int
-    /// because QML cannot take the enum; callers compare against the same
-    /// numbers `DownloadQueue.hpp` defines.
-    ///
-    /// `reason` is the download layer's own sentence, passed through verbatim.
+    /// Third terminal arm (failed/cancelled), with the clip id (T0168). A transfer
+    /// that dies mid-flight produces neither `clipSaved` nor `clipSaveRefused`, so
+    /// the only channel was `downloadStatus`, which names clips by title — and
+    /// parsing that back out misattributed failures on duplicate titles.
+    /// `state` is the int value of `DownloadState` (QML cannot take the enum).
     void clipDownloadSettled(const QString& clipId, int state, const QString& reason);
 
-    // ── Mutation result channel ───────────────────────────────────────────
-    // ONE signal per subject, carrying the id, mirroring `clipSaved` /
-    // `clipSaveRefused`. A batch of 40 clips added to a playlist produces one
-    // `playlistMutationSettled` carrying the playlist id and an outcome naming
-    // what happened to the batch; the per-clip verbs produce one per clip. There
-    // is deliberately NO aggregate "N of M failed" string, for the reason
-    // recorded on `clipSaveRefused`: an unattributable summary leaves every
-    // failing card stuck while one of them silently did nothing.
+    // ── Mutation result channel ──
+    // One signal per subject, carrying the id. A 40-clip playlist batch produces
+    // one `playlistMutationSettled`; per-clip verbs produce one each. Deliberately
+    // no aggregate "N of M failed" string — see `clipSaveRefused`.
 
-    /// One clip-scoped mutation reached a terminal state.
-    /// `verb` is the machine-readable name (`set-visibility`, `toggle-remixes`,
-    /// ...); `outcome` is `accepted` / `refused` / `rejected` / `failed`.
-    ///
-    /// **`accepted` means the server returned 2xx. It does NOT mean the clip's
-    /// state is now what was asked for** — no success response body has ever
-    /// been captured, so nothing was read from it and nothing was written
-    /// locally. A UI must re-read the library rather than assume.
+    /// One clip-scoped mutation reached a terminal state. `verb` is machine-
+    /// readable (`set-visibility`, ...); `outcome` is `accepted` / `refused` /
+    /// `rejected` / `failed`.
+    /// `accepted` means the server returned 2xx, NOT that the clip is in the
+    /// requested state: no success body was ever captured, so a UI must re-read.
     void clipMutationSettled(const QString& clipId, const QString& verb, const QString& outcome,
                              const QString& reason);
     /// The same, for the six playlist-scoped verbs, keyed by playlist id.
     void playlistMutationSettled(const QString& playlistId, const QString& verb,
                                  const QString& outcome, const QString& reason);
-    /// Fired alongside an `accepted` result. The honest consequence of not
-    /// knowing the server's response shape: the only way to learn the real state
-    /// is to re-read the library, and a UI should be told to do it rather than
-    /// left showing a value it guessed.
+    /// Fired alongside `accepted`: with no captured response shape, re-reading the
+    /// library is the only way to learn the real state.
     void libraryRefreshRecommended();
     void mutationsAvailableChanged();
     void mutationsBusyChanged();
@@ -502,8 +430,7 @@ private:
     vc::suno::SunoPlaylistService* playlistService_{nullptr};
     vc::suno::SunoGenerationService* generationService_{nullptr};
     vc::suno::SunoClipDetailService* clipDetailService_{nullptr};
-    /// T0356(a). Lazily built because it owns a loopback listener only while a
-    /// sign-in is in flight; created on the first press.
+    /// Lazily built: owns a loopback listener only while a sign-in is in flight.
     std::unique_ptr<vc::suno::auth::SunoOAuthLoopback> sunoMcpSignIn_;
     QString sunoMcpSignInState_{QStringLiteral("idle")};
     QString sunoMcpSignInError_;
@@ -517,13 +444,10 @@ private:
     bool pendingInstrumental_{false};
     bool generationCaptchaRequired_{false};
     vc::suno::SunoAudioUploadService* audioUploadService_{nullptr};
-    /// The mutation surface, as its own object: the service's lifetime, the
-    /// eleven verbs and the routing of a settled result all live there. Null
-    /// only before the constructor has run.
+    /// Mutation surface: service lifetime, the verbs and settled-result routing.
     SunoMutationsSection* mutations_{nullptr};
-    /// The download surface, as its own object: the downloader borrow, the
-    /// per-clip status, the save-vs-play latch and the batch refusal
-    /// accounting all live there. Null only before the constructor has run.
+    /// Download surface: downloader borrow, per-clip status, save-vs-play latch
+    /// and batch refusal accounting.
     SunoDownloadSection* downloads_{nullptr};
     bool loading_{false};
     bool hasMorePages_{false};

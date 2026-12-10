@@ -6,6 +6,40 @@ This is the canonical changelog for ChadVis. It follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- **Repository cleanup: comments, docs, dead artifacts, and an agent contract built for
+  speed.** Comment lines in `src/` fell by 30–65% per file across 135 files
+  (`SunoEndpoints.hpp` 583→432, `LoudnessAnalysis.hpp` 492→205,
+  `VideoRecorderFFmpeg.cpp` 524→359, `Theme.qml` 264→130) with zero code change —
+  proven per file by a token-stream diff against `HEAD` with comments stripped, so
+  every statement and string literal is byte-identical. Kept: `[T1]`/`[LEAD]` labels
+  and capture dates, request/response shapes, threading and lifetime contracts,
+  FFmpeg/Qt/projectM quirks, measured numbers. Cut: restated code, commented-out code,
+  dated status diaries, banner rules, machine-local `~/` capture paths.
+- **Docs halved where they were prose.** `AGENTS.md` rewritten as the operating
+  contract (task loop, model policy, speed rules); `TODO.md` 166 KB → 90 KB with the
+  89 finished items moved to [`docs/dev/TODO-archive.md`](docs/dev/TODO-archive.md) and
+  the duplicated Suno endpoint quick-reference dropped in favour of the inventory that
+  owns it; `README.md` and `docs/README.md` tightened; ARCHITECTURE −21%, TESTING −30%,
+  CONFIG −28%, INSTALL −32%, PROJECTM −38%, REACTIVE-GUI-PLAN −19%,
+  THEME-ENGINE-PLAN −16%, OBSERVED-LEADS and THIRD-PARTY-IMPLEMENTATIONS −6…−11%,
+  ENDPOINT-INVENTORY −13% of words with every row, label and §-number intact.
+- Removed from the tree, backed up locally in `.backup_graveyard/2026-12-04-cleanup/`
+  (gitignored) with a manifest: the superseded 2026-10-07 `TODO`/`AGENTS` and their
+  index, the unreferenced `TODO-GEMINI-4-HYDROGEN-WEB-NOTES.md`, and the harness prompt
+  `docs/dev/CODEBASE-EXPLORATION-PROMPT.md`.
+- Fixed 38 dead symlinks: `.kilo/skills/*` now resolve to `.opencode/skills/*`, and
+  `.opencode/rules/rtk-rules.md` to `.kilo/rules/rtk-rules.md`.
+- `AGENTS.md` now states the model policy (sub-agents default to the same model, a free
+  harness model is allowed when it fits, anything else needs owner authorization) and
+  the task loop with the mandatory claim → mark → `VERIFY` → release → changelog →
+  owning-doc order.
+
+**Not verified:** this environment has no cmake/ninja/Qt6, so nothing was compiled or
+linted. First gate on the desktop: `./build.sh --fast --tests`, `ctest --test-dir
+build-fast/tests`, `./scripts/lint-qml.sh` (tracked as T0503).
+
 ### Added
 
 - **AGENTS.md trimmed 220 → 120 lines.** The lease/STATUS/skill-inventory ritual

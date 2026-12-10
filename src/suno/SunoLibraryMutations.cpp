@@ -16,10 +16,9 @@ namespace vc::suno {
 
 namespace {
 
-/// The one constant from §5.9 that is an ENUM with more than one member, and
-/// therefore the only vocabulary this file is allowed to validate against.
-/// `playlist/v2/{id}/cover-image`'s `cover_source.type` is sent as the single
-/// member `generated` and is spelled inline in `playlistCoverImageBody`.
+/// The only enum in §5.9 with more than one captured member, so the only
+/// vocabulary this file may validate against. `cover_source.type` is the single
+/// member `generated`, spelled inline in `playlistCoverImageBody`.
 [[nodiscard]] constexpr bool isCapturedUpdateType(const PlaylistUpdateType type) noexcept
 {
     switch (type) {
@@ -32,13 +31,9 @@ namespace {
     return false;
 }
 
-/// Replace the single `{}` placeholder in a captured path template.
-///
-/// Rejects a template with no placeholder rather than returning it unchanged: a
-/// `{}`-free path would silently address a *collection* instead of one clip,
-/// which for `remove` or `reorder` is a bulk operation the user never asked for.
-/// Every template this file uses has exactly one placeholder, so requiring it
-/// exactly once is cheap and turns a future bad edit into a refusal.
+/// Replace the single `{}` in a captured path template, rejecting zero or two
+/// placeholders: a `{}`-free path addresses a COLLECTION instead of one clip,
+/// which for `remove` or `reorder` is a bulk operation nobody asked for.
 [[nodiscard]] std::optional<QString> fillPath(std::string_view tmpl, const QString& id)
 {
     const QString pattern = qstr(tmpl);
@@ -52,21 +47,15 @@ namespace {
     return filled;
 }
 
-/// The reason for a non-2xx, from the ONE response fact §5.9 actually records.
+/// The reason for a non-2xx, from the ONE response fact §5.9 records.
 ///
-/// §1.5: the observed rejections are `{"detail": "<python repr()>"}` — a
-/// *string*, and the `loc` chain beside it is a renamed projection rather than
-/// a wire format. So a string `detail` is read and passed to the user verbatim,
-/// which also means server business rules surface without this client having to
-/// restate them ("Cannot make trashed clips public." is the one observed rule,
-/// and it was reached by reaching the handler rather than by validation).
-///
-/// Anything else is deliberately NOT parsed. If `detail` is ever an array or an
-/// object — i.e. the platform has moved to a real RFC 9457 problem document — a
-/// structured parser would be *needed* and this function would be wrong, so the
-/// shape is checked rather than assumed and an unfamiliar one falls back to a
-/// status-only sentence. That is the failure mode this file is built to avoid:
-/// a parser that reads fields nobody has seen.
+/// §1.5: rejections are `{"detail": "<python repr()>"}` — a string; the `loc`
+/// chain beside it is a renamed projection, not a wire format. A string `detail`
+/// is passed to the user verbatim, so server business rules surface without being
+/// restated ("Cannot make trashed clips public." was reached this way). Anything
+/// else is NOT parsed: if `detail` ever becomes a real RFC 9457 document a
+/// structured parser would be needed, so the shape is checked and an unfamiliar
+/// one falls back to a status-only sentence.
 [[nodiscard]] QString rejectionReason(const QByteArray& body, const int status)
 {
     QJsonParseError parseError;
@@ -89,27 +78,20 @@ namespace {
     return text.isEmpty() ? QStringLiteral("The request could not be completed.") : text;
 }
 
-/// Which surface owns a verb. The single place that mapping exists.
+/// Which surface owns a verb: the single place that mapping exists.
 ///
-///  * The three publication / remix controls go to `Sharing`: each is a
-///    decision about who *else* may use a clip, which is what sharing is.
-///    `share/link` is the fourth — it is the route that actually mints the
-///    public link, so grouping it with the visibility flag it exists to publish
-///    is the honest reading rather than a separate case.
-///  * The feedback reaction goes to `Library`: `disliked` is a captured feed
-///    filter key (§5.2), so it is a state on the user's own feed item rather
-///    than a sharing act.
-///  * The playlist routes go to `Playlists`.
+/// The three publication/remix controls are CLIP properties, so `Library`; only
+/// `ShareLink` — the route that mints the public link — is `Sharing`. Feedback
+/// and reaction are `Library` too (`disliked` is a captured feed filter, §5.2),
+/// and the playlist routes are `Playlists`.
 [[nodiscard]] FeatureGate gateFor(const MutationVerb verb) noexcept
 {
     switch (verb) {
-        // Visibility and the two remix toggles set a CLIP property; they are
-        // Library writes. They were grouped with `ShareLink` under Sharing, and
-        // that over-grouping had a measured cost on 2026-10-30: this account's
-        // session flag map has no `realtime-share-asset-status`, so the Sharing
-        // gate refused -- and `everyGatePermits` refused the whole surface with
-        // it. A flag about realtime share-asset status gates sharing an asset,
-        // not hiding a clip.
+        // Visibility and the two remix toggles were grouped with `ShareLink`
+        // under Sharing, and that over-grouping cost real function on 2026-10-30:
+        // the session flag map has no `realtime-share-asset-status`, so the
+        // Sharing gate refused and `everyGatePermits` refused the whole surface.
+        // A realtime share-asset flag does not gate hiding a clip.
         case MutationVerb::SetVisibility:
         case MutationVerb::ToggleRemixPermission:
         case MutationVerb::ToggleShowRemixes:
@@ -191,19 +173,13 @@ QString SunoLibraryMutations::unavailableReason() const
     return {};
 }
 
-/// True only when EVERY surface this class can write to permits a write.
+/// True only when EVERY writable surface permits. One representative verb per
+/// surface, not all sixteen: `gateFor` makes the grouping checkable, and the
+/// first refusal wins with a sentence naming the surface.
 ///
-/// One representative verb per surface, not all eleven: three probes and three
-/// surfaces is the whole set, and `gateFor` is what makes the grouping
-/// checkable. The first refusal wins and its sentence names the surface, so a
-/// refused enable is diagnosable rather than merely false.
-///
-/// This deliberately exists as one function used by BOTH `setEnabled` and
-/// `isAvailable`. An earlier draft had `isAvailable` probe only the Sharing gate
-/// while `setEnabled` probed three, which meant `isAvailable()` could answer
-/// true while every playlist verb refused — the property would say "available"
-/// over buttons that do nothing. One predicate, two callers, no possible
-/// disagreement.
+/// One function used by BOTH `setEnabled` and `isAvailable`: an earlier draft had
+/// `isAvailable` probe only the Sharing gate while `setEnabled` probed three, so
+/// the property reported "available" over buttons that did nothing.
 bool SunoLibraryMutations::everyGatePermits(QString* reasonOut) const
 {
     static constexpr MutationVerb kRepresentative[]{
@@ -245,13 +221,11 @@ bool SunoLibraryMutations::gatePermits(const MutationVerb verb, QString& reasonO
     return true;
 }
 
-// ── Request bodies ───────────────────────────────────────────────────────────
-// Every one is a flat top-level object except `playlistCoverImageBody`. §1.5: a
-// nested body fails validation where the flat one reaches the handler, despite
-// the server's error naming a nested `loc` chain — so these must never be
-// wrapped, and must never be reconstructed by walking that error. The one
-// exception is cover-image, whose evidenced body (§5.15) IS nested: its id and
-// type ride under `cover_source`.
+// ── Request bodies ──
+// Flat top-level objects except `playlistCoverImageBody`. §1.5: a nested body
+// fails validation where the flat one reaches the handler, even though the error
+// names a nested `loc` chain — so never wrap these, and never rebuild one by
+// walking that error. Cover-image's evidenced body (§5.15) is the one exception.
 
 QJsonObject SunoLibraryMutations::visibilityBody(const bool isPublic)
 {
@@ -484,9 +458,8 @@ const char* SunoLibraryMutations::surfaceTitleFor(const MutationVerb verb) noexc
 bool SunoLibraryMutations::refuse(const MutationVerb verb, const QString& subjectId,
                                   const QString& reason)
 {
-    // Not logged here: `settle` is the single reporting path and logs every
-    // outcome. Logging in both places printed each refusal twice, which trains a
-    // reader to skim past the line that matters.
+    // Not logged here: `settle` is the single reporting path. Logging both printed
+    // every refusal twice, which teaches a reader to skim past the line that matters.
     settle(verb, subjectId, MutationOutcome::Refused, 0, reason);
     return false;
 }
@@ -511,17 +484,11 @@ bool SunoLibraryMutations::dispatch(const MutationVerb verb, const QString& subj
                       QStringLiteral("Library changes are unavailable because no Suno "
                                      "client is attached."));
     }
-    // Checked here because `enqueueAuthenticatedRequest` does NOT call the
-    // callback on this path — it reports through `SunoClient::errorOccurred`
-    // instead — so without this check a request made while signed out would
-    // leave the caller waiting for a settlement that never arrives.
-    //
-    // The other early-return in `enqueueAuthenticatedRequest` is
-    // `resolveStudioApiUrl` failing, i.e. a path that is not a rooted `/api/…`
-    // path or a host the allowlist refuses. Every endpoint this file builds is
-    // a rooted path off the `API_BASE` constant and its host is fixed, so that
-    // branch is unreachable by construction rather than by check. Guarding it
-    // would be a test for a condition nothing can produce.
+    // `enqueueAuthenticatedRequest` does NOT call the callback when signed out —
+    // it reports through `SunoClient::errorOccurred` — so without this check the
+    // caller waits for a settlement that never arrives. Its other early return,
+    // `resolveStudioApiUrl` failing, is unreachable here: every endpoint is a
+    // rooted path off `API_BASE` with a fixed host.
     if (!client_->isAuthenticated()) {
         return refuse(verb, subjectId,
                       QStringLiteral("Sign in to Suno to change your library."));
@@ -561,15 +528,11 @@ void SunoLibraryMutations::handleReply(QNetworkReply* reply, const MutationVerb 
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QString transport = transportReason(reply);
 
-    // Body before transport error, and the order is load-bearing for the same
-    // reason as everywhere else this accessor is used: `SunoClient` arms every
-    // reply with a readyRead-driven BodyReader, so a body past the studio-API
-    // cap was aborted mid-transfer and `errorString()` says only "Operation
-    // canceled". The refusal that names the limit is the one this read finds.
-    //
-    // The body is read ONLY to recover a failure reason. On a 2xx it is read and
-    // discarded: there is no captured success shape, so there is nothing it
-    // could honestly be interpreted as.
+    // Body before transport error: `SunoClient` arms every reply with a
+    // readyRead-driven BodyReader, so an over-cap body was aborted mid-transfer
+    // and `errorString()` says only "Operation canceled" — the read is what names
+    // the limit. Read ONLY to recover a failure reason; on a 2xx it is discarded,
+    // since no success shape was ever captured.
     QByteArray body;
     if (client_ != nullptr) {
         auto read = client_->readTrackedBody(reply);
@@ -590,18 +553,16 @@ void SunoLibraryMutations::handleReply(QNetworkReply* reply, const MutationVerb 
     reply->deleteLater();
 
     if (status >= 200 && status < 300) {
-        // Accepted, and nothing further is claimed. No parsed reply, no field
-        // read, no local state written. The caller re-reads the library. This is
-        // also the whole of the `playlist/trash` 204 case: an empty body
-        // succeeds, so there is nothing to parse on the success path.
+        // Accepted, nothing further claimed: no parsed reply, no field read, no
+        // local state written; the caller re-reads the library. `playlist/trash`
+        // 204 lands here — an empty body succeeds.
         settle(verb, subjectId, MutationOutcome::Accepted, status, {});
         return;
     }
-    // Status first, and this order is the whole fix (T0201). `errorString()` is
-    // never empty, so testing it first meant every non-2xx settled as a
-    // retryable Failed: `Rejected` was unreachable and the server's own sentence
-    // -- "Cannot make trashed clips public." -- never reached the user. A
-    // transport error is the absence of an HTTP answer, not a non-empty string.
+    // Status first, and the order is the whole fix (T0201): `errorString()` is
+    // never empty, so testing it first settled every non-2xx as a retryable
+    // Failed, making `Rejected` unreachable. A transport error is the absence of
+    // an HTTP answer, not a non-empty string.
     if (status == 0) {
         settle(verb, subjectId, MutationOutcome::Failed, status, transport);
         return;
@@ -703,9 +664,8 @@ bool SunoLibraryMutations::setClipFeedbackState(const QString& genId,
                       QStringLiteral("This clip has no identifier, so a reaction cannot "
                                      "be recorded."));
     }
-    // `feedbackReason` is NOT checked against a member list. The capture
-    // established `feedback_reason: string` and observed no member values, so
-    // there is no vocabulary to validate against; the server decides.
+    // `feedbackReason` is NOT checked against a member list: the capture has
+    // `feedback_reason: string` and no observed values, so the server decides.
     const QString endpoint = endpointFor(MutationVerb::UpdateFeedbackState, genId);
     return dispatch(MutationVerb::UpdateFeedbackState, genId, endpoint,
                     feedbackStateBody(feedbackReason));
@@ -719,9 +679,8 @@ bool SunoLibraryMutations::requestShareLink(const QString& contentId,
                       QStringLiteral("There is nothing to share: no content "
                                      "identifier was given."));
     }
-    // `contentType` is passed through whatever the caller has. Its allowed
-    // values were not captured, so restricting it to a guessed vocabulary would
-    // reject valid requests on the strength of an assumption.
+    // `contentType` passes through unvalidated: its allowed values were never
+    // captured, and a guessed vocabulary would reject valid requests.
     return dispatch(MutationVerb::ShareLink, contentId, qstr(endpoints::SHARE_LINK),
                     shareLinkBody(contentId, contentType));
 }
@@ -785,11 +744,10 @@ bool SunoLibraryMutations::playlistClipIdsMutation(const MutationVerb verb,
                       QStringLiteral("No playlist was named, so no clip can be %1 it.")
                           .arg(verbPhrase));
     }
-    // The 1–100 bound is a captured server rule (§5.9: "**`clip_ids` must hold
-    // between 1 and 100 items.**"), enforced here so an oversized batch fails as
-    // one clear local refusal rather than a 422 whose `detail` is an opaque
-    // Python repr. The count is of *requested ids*, and empty ids are refused
-    // separately below, so a list of 100 blanks cannot pass as 100 clips.
+    // The 1–100 bound is a captured server rule (§5.9), enforced here so an
+    // oversized batch is one clear local refusal, not a 422 with an opaque Python
+    // repr. The count is of requested ids; empty ids are refused separately below,
+    // so 100 blanks cannot pass as 100 clips.
     if (clipIds.size() < kMinPlaylistClipIds) {
         return refuse(verb, playlistId,
                       QStringLiteral("No clips were selected, so nothing was %1 the "
@@ -904,16 +862,15 @@ bool SunoLibraryMutations::setReaction(const QString& genId,
 bool SunoLibraryMutations::createPlaylist(const QString& name,
                                           const QString& description)
 {
-    // The reply is the new playlist object, so nothing here is named from it.
-    // `subjectId` is the name because a create has no id until the server
-    // answers, and an empty subject would break the one signal a UI binds.
+    // Nothing is named from the reply. `subjectId` is the name because a create
+    // has no id until the server answers, and an empty subject would break the one
+    // signal a UI binds.
     if (name.isEmpty()) {
         return refuse(MutationVerb::PlaylistCreate, name,
                       QStringLiteral("A new playlist needs a name."));
     }
-    // `description` may legitimately be empty, and the name rules are the
-    // server's: only the empty name above is refused, because a create with no
-    // name cannot be what the user intended.
+    // `description` may be empty and the name rules are the server's; only an
+    // empty name is refused, because that cannot be what the user intended.
     return dispatch(MutationVerb::PlaylistCreate, name,
                     qstr(endpoints::PLAYLIST_CREATE),
                     playlistCreateBody(name, description));

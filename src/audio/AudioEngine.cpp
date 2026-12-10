@@ -17,14 +17,11 @@ namespace vc {
 
 namespace {
 
-/// Resolves a configured device name to a real output device.
-///
-/// "" and "default" mean the system default. Any other name must match an
-/// output device's description **exactly**: a partial match would silently
-/// switch a user's output to a different device that happens to share a prefix,
-/// and a name that matches nothing is a reported failure rather than a quiet
-/// fall back. Two devices with identical descriptions resolve to the first,
-/// because Qt exposes no other way to tell them apart from a name.
+/// Resolves a configured device name to a real output device. "" and "default" mean the
+/// system default; any other name must match a description **exactly**, because a partial
+/// match would silently move the user's output to a device sharing a prefix. A name that
+/// matches nothing is a reported failure, not a quiet fall back. Duplicate descriptions
+/// resolve to the first -- Qt exposes no other way to tell them apart.
 Result<QAudioDevice> resolveOutputDevice(std::string_view name) {
     if (name.empty() || name == AudioEngine::kDefaultDeviceName) {
         const QAudioDevice device = QMediaDevices::defaultAudioOutput();
@@ -57,12 +54,10 @@ Result<QAudioDevice> resolveOutputDevice(std::string_view name) {
 AudioEngine::AudioEngine(fs::path sessionPath)
     : QObject(nullptr), sessionPath_(std::move(sessionPath))
 {
-    // Debounced session-playlist persistence. Playlist::changed fires once per
-    // mutation, so writing on every emission turned "drop 200 files on the
-    // playlist" into 200 full M3U rewrites on the GUI thread. Coalescing to one
-    // write per quiescent burst is the same pattern OverlayBridge uses for its
-    // overlay JSON; the flush in the destructor below is what keeps a normal
-    // quit from losing the session playlist.
+    // Debounced session-playlist persistence: Playlist::changed fires once per mutation, so
+    // writing per emission turned a 200-file drop into 200 full M3U rewrites on the GUI
+    // thread. One write per quiescent burst, the pattern OverlayBridge uses; the destructor
+    // flush is what keeps a normal quit from losing the session.
     sessionSaveTimer_.setSingleShot(true);
     sessionSaveTimer_.setInterval(kSessionSaveDebounceMs);
     connect(&sessionSaveTimer_, &QTimer::timeout, this, [this] { saveLastPlaylist(); });
@@ -80,10 +75,9 @@ AudioEngine::~AudioEngine() {
 }
 
 Result<void> AudioEngine::init(std::optional<AudioConfig> config) {
-    // See the header: the default argument reads the Config singleton because
-    // Application::init() cannot pass it. This is the change that makes
-    // audio.device / audio.bufferSize / audio.sampleRate -- and the three CLI
-    // overrides -- mean anything at all.
+    // The default argument reads the Config singleton because Application::init() cannot
+    // pass it. This is what makes audio.device / audio.bufferSize / audio.sampleRate -- and
+    // the three CLI overrides -- mean anything at all.
     const AudioConfig requested = config.value_or(Config::instance().audio());
 
     audioOutput_ = std::make_unique<QAudioOutput>();
@@ -107,14 +101,11 @@ Result<void> AudioEngine::init(std::optional<AudioConfig> config) {
 
     setupDeviceWatchers();
 
-    // Allocated ONCE at the maximum conversion window and never resized
-    // (T0326): the sink callback takes a std::span into this buffer on its own
-    // thread, so its address must be stable for the engine's whole lifetime.
-    // Only the active window (scratchWindow_) follows the config. The window is
-    // seeded before applyAudioConfig(), which can fail on an unresolvable device
-    // and return early. Without this the window would stay zero-length, every
-    // callback would be refused as oversized, and a bad device name would take
-    // playback down with it instead of merely being ignored.
+    // Allocated ONCE at the maximum conversion window and never resized (T0326): the sink
+    // callback holds a std::span into it on its own thread, so the address must be stable
+    // for the engine's lifetime. Only scratchWindow_ follows the config, and it is seeded
+    // before applyAudioConfig(), which can return early on an unresolvable device -- a
+    // zero-length window would otherwise refuse every callback as oversized.
     scratchBuffer_.resize(pcm::kMaxInterleavedSamples);
     scratchWindow_.store(pcm::conversionWindow(requested.bufferSize),
                          std::memory_order_relaxed);
@@ -125,10 +116,9 @@ Result<void> AudioEngine::init(std::optional<AudioConfig> config) {
         // than starting on the system default and saying so.
         LOG_WARN("AudioEngine: {}; continuing on the system default output",
                  applied.error().message);
-        // Both QAudioOutputs are default-constructed on the system default, so
-        // that is what audioConfig() must report: SettingsBridge reverts a
-        // rejected device to this value, and a half-defaulted struct would make
-        // the rate and buffer look unapplied too when the window was sized above.
+        // Both QAudioOutputs are default-constructed on the system default, so that is what
+        // audioConfig() must report: SettingsBridge reverts a rejected device to this value,
+        // and a half-defaulted struct would make the rate and buffer look unapplied too.
         audioConfig_ = requested;
         audioConfig_.device = std::string(kDefaultDeviceName);
         refreshOutputStatus();
@@ -139,13 +129,10 @@ Result<void> AudioEngine::init(std::optional<AudioConfig> config) {
     playlist_.currentChanged.connect([this](std::optional<usize> index) { onPlaylistCurrentChanged(index); });
     playlist_.changed.connect([this] { sessionSaveTimer_.start(); });
 
-    // The visualizer tap is a fallback, not a second audio path. It exists
-    // because QAudioBufferOutput is only implemented by Qt's FFmpeg media
-    // backend, and a multimedia build with only the native backend (this
-    // machine's Homebrew Qt ships libdarwinmediaplugin and no FFmpeg plugin)
-    // plays audio while emitting zero buffers. The tick checks the observation,
-    // not the platform: the first delivered buffer — if one ever comes — turns
-    // the tap off for the rest of the session.
+    // The visualizer tap is a fallback, not a second audio path: QAudioBufferOutput is only
+    // implemented by Qt's FFmpeg backend, so a multimedia build with only the native
+    // plugin plays audio while emitting zero buffers. The tick checks the observation, not
+    // the platform: the first delivered buffer turns the tap off for the rest of the session.
     vizTap_ = std::make_unique<VisualizerAudioTap>(audioQueue_);
     vizTapTimer_.setInterval(40);
     connect(&vizTapTimer_, &QTimer::timeout, this, &AudioEngine::onVizTapTick);
@@ -164,40 +151,35 @@ Result<void> AudioEngine::applyAudioConfig(const AudioConfig& config) {
 
     auto device = resolveOutputDevice(config.device);
     if (!device) {
-        // Still refresh: a failure during init happens long before any QML is
-        // connected, and the status line is where a caller attaching later will
-        // read what actually happened. deviceDescription_ keeps whatever is
-        // really open, which on the first init is nothing.
+        // Still refresh: a failure during init happens long before any QML connects, and
+        // the status line is where a later caller reads what happened. deviceDescription_
+        // keeps whatever is really open, which on the first init is nothing.
         refreshOutputStatus();
         return Result<void>::err(device.error());
     }
     const auto& sink = device.value();
 
-    // audio.bufferSize is a sample count, and Qt 6 gives no device-level
-    // equivalent, so it sizes the engine's per-callback conversion window.
-    // Clamped rather than obeyed, because a window below one platform callback
-    // would drop audio; the clamp is reported in the status line so the UI never
-    // claims a value the engine is not using.
+    // audio.bufferSize is a sample count and Qt 6 has no device-level equivalent, so it
+    // sizes the per-callback conversion window. Clamped rather than obeyed -- a window
+    // below one platform callback would drop audio -- and the clamp is reported in the
+    // status line so the UI never claims a value the engine is not using.
     const usize window = pcm::conversionWindow(config.bufferSize);
-    // Deliberately NO resize here (T0326): scratchBuffer_ is allocated once at
-    // the maximum and its address must never change under a callback thread's
-    // std::span. Publishing the smaller active window is all that is needed --
-    // conversionWindow() already clamps it into the buffer's capacity.
+    // Deliberately NO resize here (T0326): scratchBuffer_ is allocated once at the maximum
+    // and its address must never change under a callback thread's span. Publishing the
+    // smaller active window is enough -- conversionWindow() clamps into the capacity.
     scratchWindow_.store(window, std::memory_order_release);
 
-    // Assigned before setDevice(): setDevice emits deviceChanged synchronously,
-    // which lands in onOutputDeviceChanged and rebuilds the status. With this
-    // order that intermediate emission is already consistent with the new config
-    // rather than describing the new device with the old sample rate.
+    // Assigned before setDevice(): setDevice emits deviceChanged synchronously, which
+    // rebuilds the status, so this order makes that intermediate emission consistent rather
+    // than describing the new device with the old sample rate.
     deviceDescription_ = sink.description();
     deviceMinRate_ = sink.minimumSampleRate();
     deviceMaxRate_ = sink.maximumSampleRate();
     observedSinkRate_.store(0, std::memory_order_relaxed);
     audioConfig_ = config;
-    // Counters are per-configuration, not per-process. A new device or window is
-    // the user answering a previous complaint, so the next fault must be able to
-    // be "the first" again -- both so the log re-states it and so a consumer that
-    // cleared the message has it handed back.
+    // Counters are per-configuration, not per-process: a new device or window is the user
+    // answering a previous complaint, so the next fault must be able to be "the first"
+    // again -- the log re-states it and a consumer that cleared the message gets it back.
     oversizedBufferCount_.store(0, std::memory_order_relaxed);
     formatErrorCount_.store(0, std::memory_order_relaxed);
     conversionFaulted_.store(false, std::memory_order_relaxed);
@@ -205,10 +187,9 @@ Result<void> AudioEngine::applyAudioConfig(const AudioConfig& config) {
     audioOutput_->setDevice(sink);
     nextAudioOutput_->setDevice(sink);
 
-    // Qt reports the sink's rate range as int while the config carries u32, and
-    // comparing the two directly converts the int to unsigned -- so a device
-    // reporting a negative minimum would become a huge bound and the check
-    // would silently pass. Clamp both to a non-negative u32 first, then compare.
+    // Qt reports the sink's rate range as int while the config carries u32, and comparing
+    // directly converts the int to unsigned -- a negative minimum would become a huge bound
+    // and the check would silently pass. Clamp both to non-negative u32 first.
     const auto sinkMinRate = static_cast<u32>(std::max(deviceMinRate_, 0));
     const auto sinkMaxRate = static_cast<u32>(std::max(deviceMaxRate_, 0));
 
@@ -244,12 +225,11 @@ void AudioEngine::setupDeviceWatchers() {
     connect(nextAudioOutput_.get(), &QAudioOutput::deviceChanged,
             this, &AudioEngine::onOutputDeviceChanged);
 
-    // Qt 6.11 has no QAudioOutput::errorChanged -- QAudioOutput was reduced to a
-    // device+volume holder and the error signal went with start()/stop(). What
-    // remains is the two signals that do exist and do fire on a real device
-    // change: the output's own deviceChanged (a platform handover, an unplug the
-    // backend absorbs) and QMediaDevices::audioOutputsChanged (hot-plug). Both
-    // reach the UI through errorSignal()/audioOutputStatusChanged().
+    // Qt 6.11 has no QAudioOutput::errorChanged -- QAudioOutput is a device+volume holder
+    // and the error signal went with start()/stop(). What remains and fires on a real
+    // change: the output's own deviceChanged (platform handover, absorbed unplug) and
+    // QMediaDevices::audioOutputsChanged (hot-plug). Both reach the UI through
+    // errorSignal()/audioOutputStatusChanged().
     mediaDevices_ = std::make_unique<QMediaDevices>();
     connect(mediaDevices_.get(), &QMediaDevices::audioOutputsChanged,
             this, &AudioEngine::onAudioOutputsChanged);
@@ -279,10 +259,9 @@ void AudioEngine::onAudioOutputsChanged() {
 }
 
 void AudioEngine::reapplyAfterDeviceListChange() {
-    // Hot-plug. If the configured device is gone, say so and move to the system
-    // default. The persisted name is deliberately left alone: rewriting it would
-    // make the setting silently disagree with what the user chose, and the
-    // SettingsBridge already reports the mismatch.
+    // Hot-plug. If the configured device is gone, say so and move to the system default.
+    // The persisted name is deliberately left alone: rewriting it would make the setting
+    // disagree with what the user chose, and SettingsBridge already reports the mismatch.
     auto resolved = resolveOutputDevice(audioConfig_.device);
     if (!resolved) {
         LOG_WARN("AudioEngine: {}", resolved.error().message);
@@ -303,23 +282,19 @@ void AudioEngine::reapplyAfterDeviceListChange() {
 }
 
 void AudioEngine::postStatusRefresh() {
-    // The observed rate is published as an atomic; the sentence describing it is
-    // not. Building it on the audio callback thread would assign a QString there
-    // while the GUI thread reads it, which is a torn multi-word read rather than
-    // a stale value (T0154).
-    // T0328: parameterless queued call; observedSinkRate_ is the atomic payload,
-    // so no functor or capture crosses the thread boundary.
+    // The observed rate is published as an atomic; the sentence describing it is not.
+    // Building it on the callback thread would assign a QString while the GUI thread reads
+    // it -- a torn multi-word read, not a stale value (T0154). T0328: the queued call is
+    // parameterless, observedSinkRate_ is the payload, so no functor crosses the boundary.
     QMetaObject::invokeMethod(this, &AudioEngine::refreshOutputStatus,
                               Qt::QueuedConnection);
 }
 
 void AudioEngine::postErrorSignal(std::string message) {
-    // The queued functor is the only thing that allocates here, and the event is
-    // posted to this object's thread -- so a fault found on the sink callback
-    // thread reaches SettingsBridge on the GUI thread without a QML singleton
-    // being written from an audio thread (T0155).
-    // T0328: the payload waits in a mutex-guarded member instead of a capture;
-    // the queued call is parameterless and emitPendingErrors() drains it.
+    // The queued functor is the only allocation here and it posts to this object's thread,
+    // so a fault found on the sink thread reaches SettingsBridge without writing a QML
+    // singleton from an audio thread (T0155). T0328: the payload waits in a mutex-guarded
+    // member and emitPendingErrors() drains it.
     {
         std::lock_guard lock(pendingErrorMutex_);
         pendingErrors_.push_back(std::move(message));
@@ -429,12 +404,10 @@ void AudioEngine::onErrorOccurred(QMediaPlayer::Error err, const QString& errorS
 void AudioEngine::onMediaStatusChanged(QMediaPlayer::MediaStatus status) {
     if (sender() != player_.get()) return;
     if (status == QMediaPlayer::EndOfMedia && autoPlayNext_) {
-        // The queue advance below is the one selection change that must start
-        // playback on its own. Arm it explicitly instead of inferring the
-        // intent from the transport state, because Qt makes no promise about
-        // whether playbackStateChanged(StoppedState) arrives before
-        // mediaStatusChanged(EndOfMedia) - reading state_ here would make
-        // gapless advance depend on that ordering.
+        // The one selection change that must start playback by itself. Armed explicitly
+        // rather than inferred from the transport state, because Qt makes no promise that
+        // playbackStateChanged(StoppedState) precedes mediaStatusChanged(EndOfMedia):
+        // reading state_ here would make gapless advance depend on that ordering.
         autoAdvance_ = true;
         if (!nextPlayer_->source().isEmpty()) {
             swapPlayers();
@@ -450,11 +423,9 @@ void AudioEngine::onAudioBufferReceived(const QAudioBuffer& buffer) {
 
     if (!bufferOutputDelivered_) {
         bufferOutputDelivered_ = true;
-        // The supported path works on this backend, so the fallback decoder has
-        // no job left. Said once, because the alternative -- silently running
-        // both producers into one SPSC queue -- is a data race with audio. The
-        // timer stops here rather than idling at 25 wakeups a second for the
-        // rest of the process.
+        // The supported path works on this backend, so the fallback decoder has no job
+        // left. Said once, because running both producers into one SPSC queue is a data
+        // race with audio. The timer stops rather than idling at 25 wakeups a second.
         vizTapTimer_.stop();
         if (vizTap_ && vizTap_->isActive()) {
             vizTap_->clearSource();
@@ -466,22 +437,18 @@ void AudioEngine::onAudioBufferReceived(const QAudioBuffer& buffer) {
 }
 
 void AudioEngine::onPlaylistCurrentChanged(std::optional<usize> index) {
-    // This handler is bound to currentChanged, so *every* index change lands
-    // here: a user skip, a queue edit that renumbers the selection, and the
-    // automatic EndOfMedia advance. Only the last of those may start playback
-    // by itself. Skipping a track while paused used to resume playback,
-    // because the handler called play() unconditionally.
-    //
-    // The flag is consumed by the first emission after it is armed, because a
-    // queue edit can emit more than one.
+    // Bound to currentChanged, so *every* index change lands here: a user skip, a queue
+    // edit that renumbers the selection, and the automatic EndOfMedia advance. Only the
+    // last may start playback by itself -- skipping while paused used to resume, because
+    // the handler called play() unconditionally. The flag is consumed by the first emission
+    // after it is armed, since a queue edit can emit more than one.
     const bool shouldResume = autoAdvance_ || state_ == PlaybackState::Playing;
     autoAdvance_ = false;
 
     if (!index) {
-        // The selected track was removed, or the queue was cleared. This is the
-        // case the old `Signal<usize>` could not express at all, which is why
-        // the engine used to keep playing a deleted file with a stale
-        // pre-buffered next track. There is nothing to play now, so say so.
+        // The selected track was removed, or the queue was cleared -- the case the old
+        // Signal<usize> could not express, which is why the engine kept playing a deleted
+        // file with a stale pre-buffered next track.
         nextPlayer_->setSource(QUrl());
         stop();
         emit trackChanged();
@@ -525,14 +492,12 @@ void AudioEngine::loadCurrentTrack() {
 }
 
 void AudioEngine::prepareNextTrack() {
-    // T0172. This used to derive `currentIndex() + 1` — the LINEAR successor —
-    // while shuffle was active, whose traversal order is the permutation. On
-    // EndOfMedia the player holding this pre-loaded source is swapped in as
-    // the active one, so the wrong pre-buffer did not merely cost a warm-up:
-    // it made the WRONG TRACK play. peekNextIndex() mirrors next() exactly and
-    // answers nullopt at the one point it cannot know (the shuffle wrap under
-    // Repeat::All regenerates the permutation), where clearing the pre-load
-    // takes the non-swap advance path instead.
+    // T0172. This used to derive `currentIndex() + 1`, the LINEAR successor, while shuffle
+    // was active -- whose traversal order is the permutation -- and EndOfMedia swaps in
+    // whichever player pre-loaded, so the wrong pre-buffer made the WRONG TRACK play.
+    // peekNextIndex() mirrors next() exactly and answers nullopt at the one point it cannot
+    // know (the shuffle wrap under Repeat::All regenerates the permutation), where clearing
+    // the pre-load takes the non-swap advance path.
     const auto nextIndex = playlist_.peekNextIndex();
     const auto nextItem = nextIndex ? playlist_.itemAt(*nextIndex)
                                    : std::optional<PlaylistItem>{};
@@ -575,30 +540,25 @@ void AudioEngine::processAudioBuffer(const QAudioBuffer& buffer) {
     const usize totalSamples = static_cast<usize>(buffer.sampleCount());
     if (channels == 0 || totalSamples == 0) return;
 
-    // The sink format is negotiated by the platform with the source, so the rate
-    // is observed rather than requested. Recording the first one is what turns
-    // audio.sampleRate from a setting with no observable effect into a setting
-    // whose outcome the user can be shown.
+    // The sink format is negotiated by the platform with the source, so the rate is
+    // observed rather than requested. Recording the first one turns audio.sampleRate from
+    // a setting with no observable effect into one whose outcome the user can be shown.
     const auto sinkRate = static_cast<int>(format.sampleRate());
     if (observedSinkRate_.exchange(sinkRate, std::memory_order_relaxed) != sinkRate) {
-        // This runs on the sink's callback thread, so the status sentence is
-        // rebuilt there only via a queued invocation (T0154). The exchange also
-        // means a repeated rate posts nothing, so the queued half fires once per
-        // actual change.
+        // On the sink's callback thread, so the status sentence is rebuilt only via a
+        // queued invocation (T0154). The exchange means a repeated rate posts nothing, so
+        // the queued half fires once per actual change.
         postStatusRefresh();
     }
 
-    // Read the buffer as raw bytes and let vc::pcm decide the width. The old code
-    // indexed scratchBuffer_ with a width implied by an if/else-if chain with no
-    // else, so an Int32 sink pushed the previous buffer's floats into both
-    // consumer queues -- stale audio, no log, no signal, no UI.
+    // Read raw bytes and let vc::pcm decide the width. The old code indexed scratchBuffer_
+    // with a width implied by an if/else-if chain with no else, so an Int32 sink pushed the
+    // previous buffer's floats into both queues -- stale audio, no log, no signal.
     const std::span<const std::byte> source(buffer.constData<std::byte>(),
                                             static_cast<usize>(buffer.byteCount()));
-    // The sink callback loads the active window once and spans exactly that
-    // many samples of the (never-resized) scratch buffer. scratchBuffer_ is
-    // allocated at the maximum, so this pointer stays valid even if
-    // applyAudioConfig publishes a new window from the GUI thread mid-callback
-    // (T0326).
+    // The callback loads the active window once and spans exactly that many samples of the
+    // never-resized scratch buffer, so the pointer stays valid even if applyAudioConfig
+    // publishes a new window from the GUI thread mid-callback (T0326).
     const usize window = scratchWindow_.load(std::memory_order_acquire);
     const std::span<f32> destination(scratchBuffer_.data(), window);
 
@@ -626,10 +586,9 @@ void AudioEngine::processAudioBuffer(const QAudioBuffer& buffer) {
         postErrorSignal({});
     }
 
-    // The queue view is measured from the byte count the conversion actually
-    // consumed, not from QAudioBuffer::sampleCount(). For a buffer whose byte
-    // count and declared width disagree, the two differ, and taking the larger
-    // one would hand the queues scratch samples this callback never wrote.
+    // The queue view is measured from the byte count the conversion actually consumed, not
+    // from QAudioBuffer::sampleCount(): where the two disagree, the larger would hand the
+    // queues scratch samples this callback never wrote.
     const AudioChunk chunk{
         .samples = std::span<const f32>(scratchBuffer_.data(),
                                         pcm::interleavedSampleCount(source.size(),
@@ -638,10 +597,9 @@ void AudioEngine::processAudioBuffer(const QAudioBuffer& buffer) {
         .sampleRate = static_cast<u32>(format.sampleRate()),
     };
     audioQueue_.pushAll(chunk);
-    // Deliberately no PCM signal here. The old `pcmReceived` had zero receivers
-    // repo-wide and copied the whole scratch buffer per audio callback for
-    // nobody; consumers that want PCM read it from the AudioQueue, which is
-    // already the single copy.
+    // Deliberately no PCM signal. The old pcmReceived had zero receivers repo-wide and
+    // copied the whole scratch buffer per callback for nobody; consumers read PCM from the
+    // AudioQueue, which is already the single copy.
 }
 
 void AudioEngine::reportConversionFailure(const pcm::FormatError& error, u64 count,

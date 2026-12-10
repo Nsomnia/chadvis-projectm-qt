@@ -7,23 +7,21 @@ import "../components"
 Item {
     id: root
 
-    // Query lives here (not on the field) so sibling bindings that appear
+    // Query lives here, not on the field, so sibling bindings that appear
     // earlier in the document never reference a not-yet-created id.
     property string query: ""
 
-    // ── Save state, owned here ──────────────────────────
-    // clipId -> { state, path, reason }. A JS object rather than per-delegate
-    // properties because GridView recycles delegates: a card that owned its own
-    // "saved" state would forget it on scroll and claim a saved track was never
-    // saved. Reassigned wholesale (never mutated in place) so the bindings on
-    // visible delegates actually re-evaluate; the map holds only what this
-    // session saved or refused, so the copy is small.
+    // ── Save state ──
+    // clipId -> { state, path, reason }. Owned here because GridView recycles
+    // delegates: a card holding its own saved flag would forget it on scroll and
+    // claim a saved track was never saved. Reassigned wholesale, never mutated,
+    // so bindings on visible delegates re-evaluate.
     property var saveStates: ({})
     property string lastSavedPath: ""
 
-    // ── Multi-select ────────────────────────────────────
-    // Array of clip ids. Small by construction (only what the user picked), so
-    // indexOf is not worth replacing with a set.
+    // ── Multi-select ──
+    // Clip ids, small by construction (only what the user picked), so indexOf is
+    // not worth replacing with a set.
     property var selectedIds: []
     property bool selectionMode: false
 
@@ -54,11 +52,10 @@ Item {
             lastSavedPath = path || ""
     }
 
-    // Bulk form of setSaveState, and the only one a batch uses: one map copy and
-    // one notify for the whole request, instead of N. A 200-clip batch marking
-    // each clip "saving" one at a time would copy the map 200 times and
-    // re-evaluate every visible delegate's bindings 200 times for a state that
-    // is identical for all of them at that instant.
+    // Bulk form, and the only one a batch uses: one map copy and one notify for
+    // the whole request. Marking 200 clips one at a time would copy the map and
+    // re-evaluate every visible delegate 200 times for a state identical across
+    // all of them.
     function markSaving(clipIds) {
         const updated = Object.assign({}, saveStates)
         for (let i = 0; i < clipIds.length; ++i) {
@@ -76,18 +73,13 @@ Item {
     }
 
     // A refusal is decided inside SunoBridge::downloadInto before the call
-    // returns, and it arrives as a sentence on errorMessage -- so reading
-    // errorMessage straight after a SINGLE-clip request attributes the reason to
-    // that clip exactly, with no timer and no guessing.
+    // returns, so reading errorMessage right after a SINGLE-clip request
+    // attributes the reason exactly, with no timer.
     //
-    // For a batch the same string is a summary ("N clips could not be saved.
-    // First reason: …") covering an unknown subset, so it is NOT painted onto
-    // every card: that would mark clips which are in fact transferring as
-    // refused. The batch reason goes to the Library footer, which already
-    // prefers errorMessage, and per-card outcomes arrive on clipSaved(). A
-    // card left "Saving" after its transfer failed is cleared by the
-    // downloadStatusChanged handler below; a per-clip REJECTION inside a batch
-    // needs a C++ signal that does not exist yet (see the report).
+    // For a batch the same string summarises an unknown subset, so it is NOT
+    // painted onto every card — that would mark clips still transferring as
+    // refused. Batch reasons go to the footer; per-card outcomes arrive on
+    // clipSaved(), and a card stuck on Saving is cleared below.
     function saveClips(clipIds, singleId) {
         if (!clipIds || clipIds.length === 0)
             return
@@ -124,13 +116,11 @@ Item {
         selectionMode = false
     }
 
-    // Fixed toast sentence for a mutation settle, mirroring
-    // ClipMutationsSection.onSettled word for word: plain words on
-    // success, the bridge's reason verbatim on failure, never an HTTP
-    // status or a verb enum. Direction-dependent verbs (visibility,
-    // remix toggles) use the sheet's direction-free "Updated." here
-    // because the grid host never saw what was requested; the sheet
-    // names the direction, this toast does not guess it.
+    // Fixed sentence for a mutation settle, word for word with
+    // ClipMutationsSection.onSettled: plain words on success, the bridge reason
+    // verbatim on failure, never a status code or verb enum. Direction-dependent
+    // verbs use the direction-free Updated here, because the grid host never saw
+    // what was requested and does not guess.
     function settleSentence(verb, outcome, reason) {
         if (outcome !== "accepted")
             return reason.length > 0 ? reason : "That change was not saved."
@@ -158,10 +148,9 @@ Item {
             libraryToast.clear()
     }
 
-    // QML's url value type has no toLocalFile(), so the reverse is built by
-    // hand: normalize separators and percent-encode. Naive "file://" + path
-    // concatenation corrupts spaces and '#'/'?', and a Windows drive path needs
-    // the extra slash. Same shape as PlaylistPanel's localFileUrl().
+    // QML's url type has no toLocalFile(), so the reverse is built by hand:
+    // normalize separators, then percent-encode. Naive file:// + path corrupts
+    // spaces and #/?, and a Windows drive path needs the extra slash.
     function localFileUrl(path) {
         const p = String(path).replace(/\\/g, "/")
         return p.startsWith("/") ? "file://" + encodeURI(p)
@@ -172,9 +161,7 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // ═════════════════════════════════════════════
-        // HEADER
-        // ═════════════════════════════════════════════
+        // ── Header ──
         RowLayout {
             Layout.fillWidth: true
             Layout.margins: Theme.spacingLarge
@@ -238,17 +225,16 @@ Item {
                         onClicked: searchField.text = ""
                     }
 
-                    // A bare glyph with no word beside it, so it needs a spoken
-                    // name that says what it does.
+                    // A bare glyph with no word beside it needs a spoken name.
                     Accessible.role: Accessible.Button
                     Accessible.name: "Clear the search"
                 }
             }
 
             AppButton {
-                // Selection mode exists for the batch save, so it turns itself
-                // off when nothing is selected: a mode with no selection is
-                // just a card whose click stopped working.
+                // Selection mode exists for batch save, so it turns itself off
+                // when nothing is selected: a mode with no selection is a card
+                // whose click stopped working.
                 text: root.selectionMode ? "Cancel select" : "Select"
                 flat: true
                 highlighted: root.selectionMode
@@ -285,9 +271,9 @@ Item {
             }
         }
 
-        // ── Selection / batch bar ──────────────────────
-        // Appears only with something selected, so it cannot be mistaken for a
-        // permanent toolbar. Named after the count it acts on.
+        // ── Selection / batch bar ──
+        // Only with a selection, so it cannot read as a permanent toolbar; named
+        // after the count it acts on.
         Rectangle {
             Layout.fillWidth: true
             visible: root.selectedCount > 0
@@ -340,18 +326,16 @@ Item {
             color: Theme.border
         }
 
-        // ── Playlists ──────────────────────────────────
+        // ── Playlists ──
         // A lens on this grid, not a second page: opening one swaps the model
-        // below to its clips, and the strip's own back button swaps it back.
+        // below, and the strip's back button swaps it back.
         PlaylistStrip {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacingLarge
             Layout.rightMargin: Theme.spacingLarge
         }
 
-        // ═════════════════════════════════════════════
-        // CLIP GRID
-        // ═════════════════════════════════════════════
+        // ── Clip grid ──
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -412,27 +396,25 @@ Item {
                         contextMenu.clipData = clip
                         // Menu.popup(point) is relative to the popup's PARENT
                         // item, not the window — this Menu's parent is the
-                        // LibraryView root — so the delegate's window
-                        // coordinates have to come back through
-                        // mapFromGlobal or the menu opens at the wrong place.
+                        // LibraryView root — so window coordinates have to come
+                        // back through mapFromGlobal or it opens misplaced.
                         contextMenu.popup(root.mapFromGlobal(globalPos.x, globalPos.y))
                     }
                 }
 
                 onAtYEndChanged: {
-                    // The fill/paging loop is the LIBRARY's. While a playlist is
-                    // the model there is nothing to page here, and asking anyway
-                    // would walk the library in the background behind a view that
-                    // never renders it.
+                    // The fill/paging loop belongs to the LIBRARY. While a
+                    // playlist is the model there is nothing to page, and asking
+                    // would walk the library behind a view that never renders it.
                     if (SunoBridge.openPlaylistId !== "")
                         return
                     if (atYEnd && SunoBridge.hasMorePages && !SunoBridge.loading)
                         SunoBridge.requestNextLibraryPage()
                 }
 
-                // Viewport-fill guard: if the grid is not scrollable (20
-                // items in a tall window), atYEnd never fires. Auto-page
-                // until the viewport is filled or the feed is exhausted.
+                // Viewport-fill guard: if the grid is not scrollable (20 items in
+                // a tall window), atYEnd never fires. Auto-page until the
+                // viewport is filled or the feed is exhausted.
                 onCountChanged: tryFillViewport()
                 onHeightChanged: tryFillViewport()
                 function tryFillViewport() {
@@ -457,7 +439,7 @@ Item {
                     NumberAnimation { property: "scale"; from: 0.92; to: 1.0; duration: Theme.durationNormal; easing.type: Easing.OutCubic }
                 }
 
-                // ── Empty state ─────────────────────
+                // ── Empty state ──
                 ColumnLayout {
                     anchors.centerIn: parent
                     visible: clipGrid.count === 0 && !SunoBridge.loading
@@ -496,7 +478,7 @@ Item {
                     }
                 }
 
-                // ── Initial load spinner ────────────
+                // ── Initial load spinner ──
                 ColumnLayout {
                     anchors.centerIn: parent
                     visible: clipGrid.count === 0 && SunoBridge.loading
@@ -513,9 +495,7 @@ Item {
             }
         }
 
-        // ═════════════════════════════════════════════
-        // FOOTER STRIP (pagination state)
-        // ═════════════════════════════════════════════
+        // ── Footer strip (pagination state) ──
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: 32
@@ -551,9 +531,9 @@ Item {
                     Layout.maximumWidth: parent.width - Theme.spacingLarge * 2 - 40
                 }
 
-                // "Show in folder" for the clip that just landed. Only offered
-                // when there is a path to open, and it opens the FILE, so the
-                // file manager selects it rather than showing the directory.
+                // For the clip that just landed. Only with a path to open, and it
+                // opens the FILE, so the file manager selects it rather than
+                // showing the directory.
                 AppButton {
                     visible: root.lastSavedPath.length > 0
                     text: "Show saved file"
@@ -579,9 +559,9 @@ Item {
 
     ClipDetailSheet {
         id: detailSheet
-        // The sheet's own save goes through the same view-level bookkeeping as
-        // the cards, so a save started from the sheet leaves the card's button
-        // in the matching state instead of two disagreeing halves of the truth.
+        // The sheet's save goes through the same view-level bookkeeping as the
+        // cards, so a save started there leaves the card's button in the matching
+        // state instead of two disagreeing halves of the truth.
         saveState: root.saveStateFor(detailSheet.clipData && detailSheet.clipData.id)
         savedPath: root.savedPathFor(detailSheet.clipData && detailSheet.clipData.id)
         saveErrorText: root.saveErrorFor(detailSheet.clipData && detailSheet.clipData.id)
@@ -591,10 +571,9 @@ Item {
         }
     }
 
-    // ── Right-click menu ──────────────────────────
-    // Anchored to a clip rather than to a selection, because it is the clip's
-    // menu; the batch act above lives in the selection bar where the count is
-    // visible.
+    // ── Right-click menu ──
+    // Anchored to a clip, not a selection, because it is the clip's menu; the
+    // batch act lives in the selection bar where the count is visible.
     Menu {
         id: contextMenu
 
@@ -641,13 +620,9 @@ Item {
         target: SunoBridge
         ignoreUnknownSignals: true
 
-        // Mutation outcomes from the grid's single-shot verbs (the
-        // sheet's own settle line in ClipMutationsSection covers sheet
-        // verbs; this toast is what the grid needs when the sheet is
-        // closed). Sentences mirror that section word for word:
-        // plain words, verbatim reason on failure, never a status code
-        // or a verb enum. At most one toast is visible and at most one
-        // is queued (Toast.qml replaces the older queued message).
+        // Mutation outcomes from the grid's single-shot verbs. The sheet's own
+        // settle line covers sheet verbs; this toast is what the grid needs with
+        // the sheet closed. Sentences mirror that section word for word.
         function onClipMutationSettled(clipId, verb, outcome, reason) {
             libraryToast.show(root.settleSentence(verb, outcome, reason), outcome !== "accepted")
         }
@@ -656,35 +631,30 @@ Item {
             libraryToast.show(root.settleSentence(verb, outcome, reason), outcome !== "accepted")
         }
 
-        // The per-clip result channel. Fires once per clip of a batch and
-        // carries the path actually written, which is the only confirmation
-        // that names a file rather than describing an event.
+        // Per-clip result: fires once per clip of a batch and carries the path
+        // actually written, the only confirmation that names a file.
         function onClipSaved(clipId, savedPath) {
             root.setSaveState(clipId, "saved", savedPath, "")
         }
 
         // A transfer that dies mid-flight never reaches clipSaved, so its card
-        // would sit on "Saving" forever.
+        // would sit on Saving forever.
         //
-        // T0168: this used to scrape the clip's TITLE out of the single
-        // downloadStatus string and match it back by exact equality against
-        // clip.title. A rename or a duplicate title therefore attributed one
-        // clip's failure to another, and downloadStatus is never cleared, so an
-        // hour-old failure still re-matched on any later status change. Both
-        // faults go away when the id arrives directly.
+        // T0168: this used to scrape the clip title out of the downloadStatus
+        // string and match it exactly, so a rename or duplicate title attributed
+        // one clip's failure to another and an hour-old failure re-matched on
+        // any later change. Both faults go away with the id.
         //
-        // Marks refused rather than idle, because idle would render the failure
-        // as if nothing had happened.
+        // Refused, not idle: idle would render the failure as nothing happening.
         function onClipDownloadSettled(clipId, state, reason) {
             const entry = root.saveStates[clipId]
             if (!entry || entry.state !== "saving")
                 return
-            // Both terminal arms -- failed (3, 4) and cancelled (5) -- land on
-            // "refused", because that is the only unsuccessful state the
-            // consumers of saveState actually handle: ClipDetailSheet.qml:335
-            // renders it as the error case and nothing handles anything else.
-            // Adding a "cancelled" state here would render as no state at all,
-            // which is the permanent-"Saving" bug in a new costume.
+            // Both terminal arms — failed (3, 4) and cancelled (5) — land on
+            // refused, the only unsuccessful state showState consumers handle:
+            // ClipDetailSheet renders it as the error case and nothing handles
+            // anything else. A separate cancelled state would render as no state
+            // at all, the permanent-Saving bug in a new costume.
             root.setSaveState(clipId, "refused", "", String(reason))
         }
     }
@@ -695,10 +665,8 @@ Item {
             SunoBridge.refreshLibrary(1)
     }
 
-    // Mutation-settle toast (T0359). Overlays the grid at the bottom,
-    // never pushes content, and clears when the route changes (the
-    // visible handler above). z above the footer so the sentence is
-    // never hidden behind it.
+    // Mutation-settle toast: overlays the grid, never pushes content, cleared on
+    // route change above, z above the footer so it is never hidden.
     Toast {
         id: libraryToast
         anchors.horizontalCenter: parent.horizontalCenter
@@ -707,11 +675,9 @@ Item {
         z: 10
     }
 
-    // There is deliberately no loading watchdog here. SunoBridge owns one, and
-    // it is restarted by every page request and every delivered page, so it only
-    // fires on a real stall. The QML copy this replaces was a plain 15 s
-    // one-shot: a library with a few thousand clips legitimately pages for
-    // minutes, so it fired every 15 s and cleared a healthy sync's spinner --
-    // "LibraryView: watchdog clearing stuck loading after 15s" repeated in the
-    // log, over a sync that was working.
+    // There is deliberately no loading watchdog here. SunoBridge owns one,
+    // restarted by every page request and every delivered page, so it fires only
+    // on a real stall. The QML copy this replaces was a plain 15 s one-shot: a
+    // few-thousand-clip library legitimately pages for minutes, so it fired every
+    // 15 s and cleared a healthy sync's spinner.
 }

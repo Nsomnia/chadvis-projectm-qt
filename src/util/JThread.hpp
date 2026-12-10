@@ -1,27 +1,19 @@
 #pragma once
 /*
- * JThread.hpp - portable std::jthread / std::stop_token facade.
+ * JThread.hpp - portable std::jthread / std::stop_token facade (vc::JThread,
+ * vc::StopToken): aliases where C++20 thread support is complete, otherwise a
+ * std::thread + atomic stop flag fallback.
  *
- * Provides vc::JThread / vc::StopToken. On toolchains with full C++20
- * thread support these are aliases of the standard types; otherwise a
- * minimal, behavior-compatible implementation backs them with std::thread
- * plus an atomic stop flag.
+ * Measured 2026-11-10 (AppleClang 16 / libc++ 180100): __cpp_lib_jthread is NOT
+ * defined. libc++ ships <jthread> but gates it behind
+ * _LIBCPP_HAS_NO_EXPERIMENTAL_STOP_TOKEN (requiring _LIBCPP_ENABLE_EXPERIMENTAL
+ * and a rebuilt libc++), so the fallback below is what compiles here and 8 TUs use
+ * it. Always use vc::JThread, never std::jthread.
  *
- * Measured 2026-11-10 on the reference box (AppleClang 16 / libc++ 180100):
- * __cpp_lib_jthread is NOT defined. Apple's libc++ ships <jthread> but gates
- * the class behind _LIBCPP_HAS_NO_EXPERIMENTAL_STOP_TOKEN (it needs
- * _LIBCPP_ENABLE_EXPERIMENTAL, which would require a rebuilt libc++). So the
- * fallback branch below is the one that compiles here, and 8 TUs depend on it.
- * The codebase uses vc::JThread, never std::jthread directly.
- *
- * Covered API surface (exactly what this project uses):
- *   - Construction with any callable, optionally accepting a stop token as
- *     its first argument (same overload rule as std::jthread).
- *   - request_stop() / join() / joinable().
- *   - RAII: destruction requests stop and joins, matching std::jthread.
- *
- * Not covered (unused here): stop_callback, get_stop_source(), handle(),
- * native_handle(), stop_possible().
+ * Covered: construction from any callable (optionally taking a stop token first,
+ * as std::jthread), request_stop()/join()/joinable(), and RAII destruction that
+ * requests stop and joins. Unused here: stop_callback, get_stop_source(),
+ * handle(), native_handle(), stop_possible().
  */
 
 #include <atomic>
@@ -105,8 +97,8 @@ public:
 	JThread& operator=(const JThread&) = delete;
 
 	JThread(JThread&&) noexcept = default;
-	// NOTE: like std::jthread, assignment stops and joins any running task
-	// first; this project never move-assigns, so keep it simple and correct.
+	// Like std::jthread, assignment stops and joins a running task first. Nothing
+	// here move-assigns; keep it simple and correct.
 	JThread& operator=(JThread&& other) noexcept {
 		if (this != &other) {
 			if (joinable()) {

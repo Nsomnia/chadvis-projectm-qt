@@ -7,8 +7,7 @@
 #include <QtQml/qqml.h>
 #include "visualizer/PresetData.hpp"
 // The full PresetManager definition, not a forward declaration: the private read
-// helpers below name PresetManager::PresetView, the handle that keeps a query
-// result's pointers valid while the QML-facing QVariantMaps are built from them.
+// helpers name PresetManager::PresetView, which keeps a result's pointers valid.
 #include "QmlSingletonBridge.hpp"
 #include "visualizer/PresetManager.hpp"
 
@@ -16,12 +15,10 @@ namespace vc { class RatingManager; }
 
 namespace qml_bridge {
 
-/// One-shot upgrade for ratings written before T0058: those were keyed on the
-/// preset NAME, so each star is moved onto its preset's path key. A path that
-/// already carries a rating is never overwritten, and the old name keys are left
-/// in place -- they are unreachable, not wrong, and deleting them would drop the
-/// only copy of a star when the name repeats across two banks.
-/// Returns how many ratings were moved; the caller persists when it is non-zero.
+/// One-shot upgrade for pre-T0058 ratings, which were keyed on the preset NAME:
+/// each star moves to its path key, an existing path rating wins, and the old name
+/// keys stay (unreachable, but the only copy when a name repeats across two banks).
+/// Returns how many moved; the caller persists when non-zero.
 std::size_t migrateNameKeyedRatings(const vc::PresetManager::PresetList& presets,
                                     vc::RatingManager& ratings);
 
@@ -39,16 +36,14 @@ class PresetBridge : public QObject,
     Q_PROPERTY(QVariantMap currentPreset READ currentPreset NOTIFY currentPresetChanged)
     Q_PROPERTY(int currentIndex READ currentIndex NOTIFY currentPresetChanged)
     Q_PROPERTY(int presetCount READ presetCount NOTIFY presetsChanged)
-    // True while a preset scan is in flight on the manager's worker. The
-    // backing state is PresetManager::scanInFlight(); the bridge folds it to
-    // false on listChanged (the scan landed) and scanFailed (it did not).
+    // True while a scan is in flight on the manager's worker (backed by
+    // scanInFlight()), folded to false on listChanged and scanFailed.
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(QString searchQuery READ searchQuery WRITE setSearchQuery NOTIFY searchQueryChanged)
     Q_PROPERTY(QString selectedCategory READ selectedCategory WRITE setSelectedCategory NOTIFY
                        selectedCategoryChanged)
-    // The directory the current generation was scanned from -- the effective
-    // default when the user has never chosen, so the Settings row can show what
-    // is actually being read rather than an empty string.
+    // The directory this generation came from — the effective default when the user
+    // never chose, so Settings shows what is read rather than an empty string.
     Q_PROPERTY(QString folder READ folder WRITE setFolder NOTIFY folderChanged)
 
 public:

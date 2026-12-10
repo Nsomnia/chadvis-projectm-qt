@@ -1,27 +1,13 @@
-/**
- * @file AppSlider.qml
- * @brief Modern slider with cyan accent styling
- *
- * Features:
- * - Custom track and handle styling
- * - Cyan accent for filled portion
- * - Hover and press effects
- * - Optional tick marks
- *
- * Default divergence from Qt (deliberate): the raw QtQuick.Controls Slider
- * defaults stepSize to 0 (continuous), but this wrapper defaults stepSize to
- * 1, so mouse, keyboard and screen-reader steps quantize to whole units
- * unless the caller opts out. Any fractional or continuous control MUST set
- * stepSize explicitly (0 for continuous, or the desired fraction); an integer
- * control may rely on the default 1. See stepSize below.
- *
- * Accessibility: accessibleName defaults to "" (unnamed). A slider that is
- * not given a real accessibleName is announced only by its role and value,
- * exactly as a native Qt control with no accessibleName is. Every slider
- * that has a visible label should set accessibleName to that label.
- *
- * @version 1.0.0
- */
+// Themed slider: custom track and handle, accent fill, hover/press effects.
+//
+// Divergence from Qt, deliberate: the raw Slider defaults stepSize to 0
+// (continuous), this wrapper defaults to 1, so mouse, keyboard and screen-reader
+// steps quantize to whole units. Any fractional or continuous control MUST set
+// stepSize explicitly (0, or the fraction); integer controls may rely on 1.
+//
+// Accessibility: accessibleName defaults to empty, so an unnamed slider is
+// announced only by role and value, exactly like a native Qt control. Every
+// slider with a visible label should pass it as accessibleName.
 
 import QtQuick
 import ChadVis
@@ -33,16 +19,12 @@ Item {
     property real to: 100
     property real value: 0
     /// Step size for mouse, keyboard and screen-reader movement.
-    /// WARNING: this defaults to 1, not to Qt Slider's 0 (continuous).
-    /// Fractional/continuous controls must set this explicitly (e.g. 0 or
-    /// 0.01); otherwise values silently quantize to whole units.
+    /// Defaults to 1, NOT Qt Slider's 0; fractional controls must set it.
     property real stepSize: 1
 
     property bool pressed: sliderMouseArea.pressed
     property bool hovered: sliderMouseArea.containsMouse
-    /// Screen-reader name. Defaults to "" (unnamed, as a native Qt control
-    /// with no accessibleName is); callers with a visible label must set a
-    /// real name here.
+    /// Screen-reader name; callers with a visible label must set it.
     property string accessibleName: ""
 
     signal moved(real value)
@@ -56,14 +38,13 @@ Item {
     Accessible.description: root.accessibleName.length > 0
         ? root.accessibleName + ", " + Math.round(root.value)
         : "" + Math.round(root.value)
-    // Screen readers drive a Slider role through these, not through a value
-    // property (Accessible has no `value`). Keep them in lockstep with keys.
+    // Screen readers drive a Slider role through these; Accessible has no value
+    // property. Keep them in lockstep with the keys below.
     Accessible.onIncreaseAction: root.stepBy(1)
     Accessible.onDecreaseAction: root.stepBy(-1)
 
     // One handler for every key: relying on the specific-vs-generic Keys
-    // dispatch order is fragile, and this keeps every key's behaviour in one
-    // place. event.accepted stops the key reaching a parent control.
+    // dispatch order is fragile. event.accepted stops the key reaching a parent.
     Keys.onPressed: function (event) {
         switch (event.key) {
         case Qt.Key_Left:
@@ -83,8 +64,8 @@ Item {
         }
     }
 
-    /// Keyboard step. The mouse path clamps to [from, to] and emits moved();
-    /// keyboard must do exactly the same so callers see one interaction model.
+    /// Keyboard step: clamps and emits moved(), the same interaction model the
+    /// mouse path uses.
     function stepBy(steps) {
         var step = root.stepSize > 0 ? root.stepSize : 1
         setValue(root.value + steps * step)
@@ -100,17 +81,13 @@ Item {
         root.moved(root.value)
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // CALCULATED VALUES
-    // ═══════════════════════════════════════════════════════════
+    // ── Calculated values ──
 
     readonly property real normalizedValue: (to - from) === 0 ? 0 : (value - from) / (to - from)
     readonly property real handleWidth: 16
     readonly property real trackHeight: 6
 
-    // ═══════════════════════════════════════════════════════════
-    // TRACK
-    // ═══════════════════════════════════════════════════════════
+    // ── Track ──
 
     Rectangle {
         id: track
@@ -150,9 +127,7 @@ Item {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // HANDLE
-    // ═══════════════════════════════════════════════════════════
+    // ── Handle ──
 
     Rectangle {
         id: handle
@@ -190,9 +165,7 @@ Item {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // MOUSE AREA
-    // ═══════════════════════════════════════════════════════════
+    // ── Mouse area ──
 
     MouseArea {
         id: sliderMouseArea

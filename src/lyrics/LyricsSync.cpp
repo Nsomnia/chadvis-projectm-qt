@@ -1,7 +1,4 @@
-/**
- * @file LyricsSync.cpp
- * @brief Time synchronization engine implementation.
- */
+// LyricsSync.cpp - the lyrics/playback synchronisation engine.
 
 #include "LyricsSync.hpp"
 #include "audio/AudioEngine.hpp"
@@ -16,10 +13,9 @@ LyricsSync::LyricsSync(AudioEngine* audio, QObject* parent)
     : QObject(parent), audio_(audio), updateTimer_(new QTimer(this)) {
     
     updateTimer_->setInterval(config_.updateIntervalMs);
-    // The timer is the only thing that drives the position. syncNow() is the
-    // one place a position is applied, whether it came from a seed or from
-    // the transport, so no caller can update the state behind the timer's
-    // back and have the next tick smooth the same instant a second time.
+    // The timer is the only thing that drives the position: syncNow() is the one place a
+    // position is applied, so no caller can update state behind the timer's back and have
+    // the next tick smooth the same instant twice.
     connect(updateTimer_, &QTimer::timeout, this, &LyricsSync::syncNow);
     
 	if (audio_) {
@@ -28,10 +24,8 @@ LyricsSync::LyricsSync(AudioEngine* audio, QObject* parent)
 				onAudioStateChanged(state);
 			}, Qt::QueuedConnection);
 
-		// Queued, like stateChanged: this runs clear(), which replaces lyrics_
-		// and resets the position. A direct call performs that reset in the
-		// middle of the transport's own emission, outside the ordering the
-		// event loop gives everything else in this class.
+		// Queued, like stateChanged: this runs clear(), replacing lyrics_ and resetting
+		// the position, which a direct call would do mid-emission of the transport.
 		connect(audio_, &AudioEngine::trackChanged,
 			this, [this]() {
 				onAudioTrackChanged();
@@ -45,14 +39,12 @@ void LyricsSync::loadLyrics(const LyricsData& lyrics) {
     Q_ASSERT(QThread::currentThread() == thread());
     setState(LyricsSyncState::Loading);
     lyrics_ = lyrics;
-    // Invariant: every assignment to lyrics_ resets currentPos_ on the next
-    // line, so the cached lineIndex can never outlive the lines it indexes.
-    // Any new lyrics_ assignment must repeat this.
+    // Invariant: every assignment to lyrics_ resets currentPos_, so the cached
+    // lineIndex can never outlive the lines it indexes.
     currentPos_ = LyricsSyncPosition();
     smoothedTime_ = 0.0f;
-    // A seed belongs to the song that asked for it. A leftover from the
-    // previous track would otherwise be drained against these lyrics, which
-    // is exactly the clear-then-load ordering the playback handoff uses.
+    // A seed belongs to the song that asked for it: a leftover from the previous track
+    // would be drained against these lyrics.
     clearPendingPosition();
 
     if (lyrics_.empty()) {
@@ -127,9 +119,8 @@ void LyricsSync::seek(f32 time) {
     }
 
     setState(LyricsSyncState::Seeking);
-    // Seeded, not applied. Applying here would smooth this instant once for
-    // the caller and again on the next tick, and the tick could win with a
-    // transport position the seek has not reached yet, dragging the highlight
+    // Seeded, not applied: applying here would smooth this instant twice, and the tick
+    // could win with a transport position the seek has not reached, dragging the highlight
     // straight back.
     seedPendingPosition(time);
     
@@ -155,10 +146,8 @@ void LyricsSync::syncNow() {
     if (lyrics_.empty()) return;
 
     if (seeded) {
-        // A seed is a position, not a target. Presetting the smoother makes
-        // the lerp in updatePosition a no-op, so one drain lands exactly on
-        // the seeded time -- the snap a seek is supposed to be, without the
-        // second application that used to smooth it again on the next tick.
+        // A seed is a position, not a target: presetting the smoother makes the lerp a
+        // no-op so one drain lands exactly on the seeded time -- the snap a seek should be.
         smoothedTime_ = seed;
     } else if (!audio_) {
         // Nothing seeded and no transport to sample.
@@ -284,30 +273,19 @@ void LyricsSync::jumpToLine(size_t lineIndex) {
 std::vector<const LyricsLine*> LyricsSync::getUpcomingLines(size_t count) const {
     std::vector<const LyricsLine*> result;
 
-    // Anchor rule, and it is deliberately NOT LyricsBridge's: an unset index
-    // (-1, "no active line") is read here as "line 0 is current", so the walk
-    // starts *after* line 0 and line 0 is never in the answer. The bridge reads
-    // the same cached -1 as "the whole song is still to come" and includes it.
-    // That is the single documented divergence between these two functions, it
-    // is what stops the bridge delegating here, and
-    // bridgeAndSyncUpcomingLinesAgreeExceptAtTheAnchor pins it. Do not
-    // harmonise the two.
+    // Anchor rule, deliberately NOT LyricsBridge's: an unset index (-1, "no active line")
+    // is read here as "line 0 is current", so the walk starts *after* line 0, where the
+    // bridge reads the same -1 as "the whole song is still to come" and includes it. That is
+    // the one documented divergence, it is why the bridge does not delegate here, and
+    // bridgeAndSyncUpcomingLinesAgreeExceptAtTheAnchor pins it. Do not harmonise the two.
     const int anchor = currentPos_.lineIndex < 0 ? 0 : currentPos_.lineIndex;
 
-    // currentPos_ is a cache, not a view of the live vector, so the anchor is
-    // resolved through checkedIndex like every other index in this file: an
-    // anchor that outlived the lines it names -- a stale index, or one past the
-    // end -- is out of range and there is nothing after it to report.
-    //
-    // The walk is then bounded by the real distance to the last line rather than
-    // by the caller's count. `for (i = 0; i < count; ++i)` with a bounds test and
-    // no early exit does not come back for a count of SIZE_MAX: it runs the full
-    // width of size_t, and the sum then wraps -- for any anchor of 1 or more the
-    // wrapped value is small enough to pass the bounds test, so the walk would
-    // finally end by appending an early line it had already stepped past. The
-    // min() is exact, so the shape and order of every result on a legitimate
-    // count are unchanged: the old loop pushed precisely this many lines before
-    // each remaining subscript failed its check.
+    // currentPos_ is a cache, not a view of the live vector, so the anchor is resolved
+    // through checkedIndex: an anchor that outlived its lines is out of range and there is
+    // nothing after it. The walk is bounded by the real distance to the last line rather
+    // than by the caller's count -- `for (i = 0; i < count; ++i)` with count == SIZE_MAX
+    // runs the full width of size_t and the sum wraps. min() is exact, so legitimate results
+    // are unchanged: the old loop pushed precisely this many lines.
     size_t window = 0;
     if (const auto first = checkedIndex(lyrics_.lines, anchor)) {
         window = std::min(count, lyrics_.lines.size() - *first - 1);
@@ -328,19 +306,15 @@ std::vector<const LyricsLine*> LyricsSync::getContextLines(size_t before,
                                                            size_t after) const {
     std::vector<const LyricsLine*> result;
     
-    // currentPos_ is a cache, not a view of the live vector: once lyrics_ is
-    // replaced the cached lineIndex can name a line the new song does not have.
-    // Every index in this function -- and every subscript -- therefore goes
-    // through checkedIndex, which applies both bounds in one place. The two
-    // loops below only decide how far to walk; they never prove an index.
+    // currentPos_ is a cache: once lyrics_ is replaced the cached lineIndex can name a line
+    // the new song does not have. Every index here goes through checkedIndex, which applies
+    // both bounds in one place; the loops below only decide how far to walk.
     const auto current = checkedIndex(lyrics_.lines, currentPos_.lineIndex);
     if (!current) return result;
     const int currentIdx = static_cast<int>(*current);
     
-    // Add lines before, still counting down from the furthest so the result
-    // order is unchanged. The counter is bounded by the first line rather than
-    // by `before`: a caller-supplied `before` near SIZE_MAX otherwise spins for
-    // two billion iterations to find nothing below index 0.
+    // Bounded by the first line rather than by `before`: a caller-supplied `before` near
+    // SIZE_MAX otherwise spins for two billion iterations to find nothing below index 0.
     const int beforeCount = static_cast<int>(std::min(before, static_cast<size_t>(currentIdx)));
     for (int i = beforeCount; i > 0; --i) {
         if (auto idx = checkedIndex(lyrics_.lines, currentIdx - i)) {
@@ -351,10 +325,8 @@ std::vector<const LyricsLine*> LyricsSync::getContextLines(size_t before,
     // Add current line
     result.push_back(&lyrics_.lines[*current]);
     
-    // Add lines after, bounded by the last line rather than by `after`. The
-    // same oversized `after` would otherwise never terminate at all, and there
-    // is nothing past the end of the song to report. checkedIndex stays the
-    // thing that proves each index; this only decides when to stop walking.
+    // Bounded by the last line rather than by `after`, for the same reason: nothing past
+    // the end of the song to report. checkedIndex still proves each index.
     const int lastIdx = static_cast<int>(lyrics_.lines.size() - 1);
     for (int i = 1; i <= after && currentIdx + i <= lastIdx; ++i) {
         if (auto idx = checkedIndex(lyrics_.lines, currentIdx + i)) {

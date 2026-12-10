@@ -1,13 +1,10 @@
 #pragma once
 /**
  * @file QmlSingletonBridge.hpp
- * @file Purpose: CRTP boilerplate removal for QML bridge singletons
- *                (uniform instance()/create() with per-bridge ownership policy).
- *                Does NOT perform QML type registration (see BridgeRegistration)
- *                and does NOT manage engine/backend wiring (bridges keep their
- *                own static backend pointers).
- *
- * @version 1.0.0 - 2026-08-25
+ * @brief CRTP boilerplate for QML bridge singletons: uniform instance()/create()
+ * with a per-bridge ownership policy. Does NOT register QML types (see
+ * BridgeRegistration) and does NOT wire backends (bridges keep their own
+ * static pointers).
  */
 
 #include <QObject>

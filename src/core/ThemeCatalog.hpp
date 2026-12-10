@@ -3,15 +3,13 @@
  * @file ThemeCatalog.hpp
  * @brief Discovers, validates and exposes user theme files.
  *
- * A theme is a definition: the named token set in THEME-ENGINE-PLAN.md §4.2
- * and src/qml/styles/ThemeDefinitions.qml. Theme.qml stays the sole QML
- * token owner; QML cannot enumerate a directory or read a file, so this
- * catalog owns discovery and validation and Theme.qml never parses files
- * itself (ThemeDefinitions.qml header, T0190).
- *
- * Source: <configDir>/themes/*.json, where configDir is vc::file::configDir()
- * (docs/dev/THEME-ENGINE-PLAN.md §6.1). File names are arbitrary; the id
- * inside the file is the identity. One rejected file never aborts discovery.
+ * A theme is the named token set in THEME-ENGINE-PLAN §4.2 and
+ * src/qml/styles/ThemeDefinitions.qml. Theme.qml stays the sole QML token owner;
+ * QML cannot read directories, so discovery and validation live here and
+ * Theme.qml never parses files (T0190).
+ * Source: <configDir>/themes/*.json (vc::file::configDir()). File names are
+ * arbitrary; the id inside is the identity. One rejected file never aborts
+ * discovery.
  */
 
 #include "util/FileUtils.hpp"
@@ -26,12 +24,10 @@
 
 namespace vc {
 
-/// One validated user theme. Mirrors the QML builtin shape one-to-one:
-/// ThemeDefinitions.qml stores id as the map key and the definition as
-/// {displayName, description, isDark, author, colors}. A JSON file carries
-/// id inside the object (THEME-ENGINE-PLAN.md §4.2); colors are #RRGGBBAA
-/// strings, never QColor, so every value passes through Theme.qml's
-/// parseRgbaHex() on the QML side (T0047 byte-order rule, §3.3).
+/// One validated user theme, mirroring the QML builtin shape:
+/// {displayName, description, isDark, author, colors} plus the id a JSON file
+/// carries inside the object. Colours are #RRGGBBAA strings, never QColor, so every
+/// value goes through Theme.qml's parseRgbaHex() (§3.3 byte-order rule, T0047).
 struct ThemeDefinition {
     QString id;
     QString displayName;
@@ -39,16 +35,14 @@ struct ThemeDefinition {
     bool isDark{true};
     QString author;
     /// Normalized uppercase "#RRGGBBAA" tokens. Always holds accent and
-    /// background; every other token is optional because Theme.qml derives
-    /// omitted tokens (ramp()/darker() rules).
+    /// background; Theme.qml derives the optional rest (ramp()/darker()).
     QMap<QString, QString> colors;
 };
 
 /// Discovery + validation for <configDir>/themes/*.json.
-///
-/// Degradation: a missing themes directory yields an empty catalog with no
-/// errors; each file is validated independently and a failure appends
-/// "<filename>: <reason>" to errors() without removing the valid themes.
+/// A missing directory yields an empty catalog and no errors; files validate
+/// independently, and a failure appends "<filename>: <reason>" to errors()
+/// without dropping the valid themes.
 class ThemeCatalog {
 public:
     /// File-size ceiling: a theme is a palette, not a document (§11).
@@ -56,9 +50,8 @@ public:
     /// WCAG AA minimum for text on its background (§11, check-theme-contrast.py).
     static constexpr double kMinContrastRatio = 4.5;
 
-    /// @param themesDir Directory to scan. Empty means the default
-    /// <configDir>/themes. Tests pass a temporary directory. The catalog
-    /// scans immediately; call reload() to rescan.
+    /// @param themesDir Directory to scan; empty means <configDir>/themes. The
+    /// catalog scans immediately; call reload() to rescan.
     explicit ThemeCatalog(const fs::path& themesDir = {});
 
     /// Strict id pattern `^[a-z0-9][a-z0-9-]*$` plus the reserved id

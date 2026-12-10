@@ -1,91 +1,52 @@
-/**
- * @file Theme.qml
- * @brief Theme singleton providing consistent styling across QML components
- *
- * Defines color palette, metrics, and typography for the modern UI.
- * Runtime theme switching happens through this singleton: applyAccent() and
- * applyBackground() mutate the two base colors and every derived token
- * re-evaluates. There is no ThemeManager -- the line this replaces named a
- * class that never existed in any of the 554 commits up to T0185.
- *
- * Mutable: accent + background (the two user-customizable bases)
- * Derived: surfaces, glass, text ramp, borders, glow -- bindings on the bases
- * Fixed:   metrics, typography, shadows, and the semantic colors T0119 owns
- *
- * @version 1.1.0
- */
+// Theme singleton: colour tokens, metrics and typography for the whole UI.
+//
+// Two mutable bases (accent, background); every derived colour is a binding on
+// them. Metrics, typography and the semantic colours are fixed. There is no
+// ThemeManager: runtime switching goes through applyThemeById().
 
 pragma Singleton
 import QtQuick
-// applyAccent/applyBackground write the persisted colours through SettingsBridge,
-// which lives in this module. A singleton in a module may import its own URI.
+// SettingsBridge lives in this module; a singleton may import its own URI.
 import ChadVis
 
 QtObject {
     id: theme
 
-    // ═══════════════════════════════════════════════════════════
-    // SIGNALS
-    // ═══════════════════════════════════════════════════════════
-
-    /**
-     * Emitted once after a theme has been fully applied, so the UI repaints
-     * once per theme change rather than once per token.
-     */
+    // Emitted once per applied theme, not once per token.
     signal themeChanged()
 
-    // ═══════════════════════════════════════════════════════════
-    // THEME STATE
+    // ── Theme state ──
     //
-    // A theme is a *definition*: a named set of tokens. The definition's
-    // explicit values live in `overrides`; everything not named there is
-    // derived. That is the whole model, and it is deliberately one mechanism
-    // rather than two:
+    // A theme is a definition: a named token set. Named values live in
+    // `overrides`; everything unnamed is derived. Two paths write it — a named
+    // theme copies its definition's colours, the colour picker adds accent and
+    // background and makes the active theme `custom`.
     //
-    //   - a named theme sets `overrides` to the definition's `colors` map
-    //   - the colour picker adds/overwrites `overrides.accent` and
-    //     `overrides.background`, which makes the active theme `custom`
-    //
-    // Both paths then repaint every token through `themed()` below.
-    //
-    // `overrides` holds #RRGGBBAA STRINGS, not colours, so that every value
-    // passes through parseRgbaHex() on the way in. That is the T0047 fix and
-    // it is not optional: Qt reads an 8-digit hex as #AARRGGBB.
+    // `overrides` holds #RRGGBBAA STRINGS, never colours, so every value passes
+    // through parseRgbaHex(): Qt reads an 8-digit hex as #AARRGGBB.
     //
     // `overrides` is REPLACED wholesale, never mutated in place. QML does not
-    // reliably re-evaluate a binding that reads a member of a `var` object
-    // that was mutated underneath it; assigning a fresh object definitely
-    // invalidates, and it costs one object per theme change.
-    // ═══════════════════════════════════════════════════════════
+    // reliably re-evaluate a binding on a member of a mutated `var` object.
 
-    /// The active definition's explicit token values, as #RRGGBBAA strings.
-    /// Empty means "derive everything", which is what a first run looks like
-    /// before applyThemeById() has been called.
+    // The active definition's explicit tokens as #RRGGBBAA; empty derives all.
     property var overrides: ({})
 
-    /// The id of the theme actually applied, after the fallback chain has had
-    /// its say. Never the *requested* id: if the request was unknown,
-    /// `currentThemeId` reports what the user is looking at, not what they
-    /// asked for (THEME-ENGINE-PLAN.md §9.3.2).
+    // The theme actually applied after the fallback chain, not the requested
+    // id: on an unknown id the user sees the fallback, so report that.
     property string currentThemeId: ""
 
-    /// The `custom` pseudo-theme. Not a definition and never a file: it is the
-    /// user's own accent/background with everything else derived.
+    // The `custom` pseudo-theme: the user's accent/background, not a file.
     readonly property string customThemeId: "custom"
 
-    /// True when the active theme is the user's own colours.
     readonly property bool isCustom: currentThemeId === customThemeId
 
-    /// The token `name` from `overrides`, or `derived` when the active
-    /// definition does not name it.
+    // The override for `name`, or `derived` when the definition omits it.
     function themed(name, derived) {
         const value = overrides[name]
         return value === undefined ? derived : parseRgbaHex(value)
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // PRIMARY PALETTE - Accent family
-    // ═══════════════════════════════════════════════════════════
+    // ── Primary palette: accent family ──
 
     property color accent: themed("accent", "#00bcd4")
     readonly property color accentHover: themed("accentHover", lighten(accent, 0.15))
@@ -93,40 +54,29 @@ QtObject {
     readonly property color accentLight: themed("accentLight", lighten(accent, 0.50))
     readonly property color accentDark: themed("accentDark", darken(accent, 0.12))
 
-    // ═══════════════════════════════════════════════════════════
-    // COLOUR DERIVATION
+    // ── Colour derivation ──
     //
-    // Every token below is DERIVED from exactly two mutable inputs: `accent`
-    // and `background`. That is the whole point. T0185: `glassBorder`,
-    // `glassHighlight` and `glowAccent` hardcoded the shipped cyan, and
-    // `border`, `borderLight` and `textDisabled` were `readonly` at their dark
-    // values -- so a user who picked an accent got cyan glass, and a user who
-    // picked a background got unreadable text, with no way to tell the picker
-    // from the bug. T0118 recorded the same defect from the light-mode side.
+    // Every token below is derived from exactly two mutable inputs: `accent`
+    // and `background`. Hardcoding either was the old defect: glass, glow and
+    // borders stayed cyan, and text stayed readable only on the dark default.
     //
-    // The ramp is RELATIVE, not multiplicative. `Qt.lighter(black, 2)` is still
-    // black, so the old `Qt.lighter` chain collapsed to a flat black UI at the
-    // value actually in config.toml (`visualizer_background = '#000000FF'`).
-    // Moving toward the opposite pole by a fraction of the distance that
-    // remains produces a usable ramp from any base, black included, and keeps
-    // the hand-tuned proportions of the dark defaults.
+    // The ramp is RELATIVE, not multiplicative: Qt.lighter(black, 2) is still
+    // black, so the old Qt.lighter chain collapsed to a flat black UI at the
+    // shipped background value. Moving toward the opposite pole by a fraction
+    // of the distance remaining ramps usefully from any base, black included.
     //
-    // The fractions below are the dark defaults expressed that way, each fitted
-    // against `#1a1a1a` so the dark theme renders as it did:
-    //
-    //   background #1a1a1a   surface #252525   raised #2d2d2d   overlay #353535
-    //   border     #3a3a3a   text    #e0e0e0   secondary #888888  disabled #606060
-    //
-    // ═══════════════════════════════════════════════════════════
+    // The fractions are the dark defaults expressed that way, fitted against
+    // #1a1a1a so the dark theme renders as it did (background #1a1a1a, surface
+    // #252525, raised #2d2d2d, overlay #353535, border #3a3a3a, text #e0e0e0).
 
-    /// Perceived brightness, 0..1. ITU-R BT.601 luma.
+    // Perceived brightness, 0..1. ITU-R BT.601 luma.
     function luma(c) {
         return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
     }
 
-    /// Move `base` toward the opposite pole (white on a dark base, black on a
-    /// light one) by `fraction` of the distance remaining, per channel so a
-    /// tinted background ramps along its own hue. Alpha is carried through.
+    // Move `base` toward the opposite pole by `fraction` of the remaining
+    // distance, per channel, so a tinted background ramps along its own hue.
+    // Alpha is carried through.
     function ramp(base, fraction) {
         const toward = luma(base) > 0.5 ? 0.0 : 1.0
         const shift = function(c) {
@@ -136,18 +86,14 @@ QtObject {
         return Qt.rgba(shift(base.r), shift(base.g), shift(base.b), base.a)
     }
 
-    /// True when the background is light enough that text on it must be dark.
-    /// This is the branch T0118 needs and does not have.
+    // True when text on this background must be dark.
     readonly property bool backgroundIsLight: luma(background) > 0.5
 
-    /// True when the accent is light enough that text on it must be dark. The
-    /// shipped `#00bcd4` cyan lands just above the threshold, so the default
-    /// textOnAccent stays dark exactly as it was hardcoded.
+    // True when text on the accent must be dark. The shipped cyan sits just
+    // above the threshold, so the default textOnAccent stays dark as it was.
     readonly property bool accentIsLight: luma(accent) > 0.5
 
-    // ═══════════════════════════════════════════════════════════
-    // BACKGROUND COLORS (MUTABLE base, everything else derived)
-    // ═══════════════════════════════════════════════════════════
+    // ── Background colours ──
 
     property color background: themed("background", "#1a1a1a")
     readonly property color backgroundAlt: themed("backgroundAlt", ramp(background, 0.02))
@@ -155,22 +101,17 @@ QtObject {
     readonly property color surfaceRaised: themed("surfaceRaised", ramp(background, 0.085))
     readonly property color surfaceOverlay: themed("surfaceOverlay", ramp(background, 0.12))
 
-    // Glassmorphism backgrounds (semi-transparent). The base followed a
-    // hardcoded neutral grey and both tints followed the hardcoded cyan; all
-    // three now follow the surface and the accent.
+    // Semi-transparent glass, tinted by surface and accent rather than a
+    // hardcoded grey and cyan.
     readonly property color glassBackground: Qt.rgba(surface.r, surface.g, surface.b, 0.85)
     readonly property color glassBorder: Qt.rgba(accent.r, accent.g, accent.b, 0.30)
     readonly property color glassHighlight: Qt.rgba(accent.r, accent.g, accent.b, 0.10)
 
-    // ═══════════════════════════════════════════════════════════
-    // TEXT COLORS
-    // ═══════════════════════════════════════════════════════════
+    // ── Text colours ──
 
     readonly property color textPrimary: themed("textPrimary", ramp(background, 0.864))
-    // Softened primary for large quiet surfaces (was referenced by panels but
-    // never defined — LyricsPanel/OverlayPanel used it as an implicit undefined).
-    // T0119 measured this at 6.53-9.26:1 and says leave it alone; the fraction
-    // below reproduces #bdbdbd exactly at the dark base, so it is untouched.
+    // Softened primary for large quiet surfaces. Measured at 6.53-9.26:1, so
+    // leave it alone; the fraction reproduces #bdbdbd at the dark base.
     readonly property color textPrimaryVariant: themed("textPrimaryVariant", ramp(background, 0.712))
     readonly property color textSecondary: themed("textSecondary", ramp(background, 0.480))
     readonly property color textDisabled: themed("textDisabled", ramp(background, 0.305))
@@ -179,9 +120,7 @@ QtObject {
                                                 accentIsLight ? "#1a1a1a" : ramp(accent, 0.88))
     readonly property color textLink: themed("textLink", accent)
 
-    // ═══════════════════════════════════════════════════════════
-    // SEMANTIC COLORS
-    // ═══════════════════════════════════════════════════════════
+    // ── Semantic colours ──
 
     readonly property color success: themed("success", "#00ff88")
     readonly property color successDim: themed("successDim", darken(success, 0.20))
@@ -195,17 +134,13 @@ QtObject {
     readonly property color recording: themed("recording", "#ff0000")
     readonly property color recordingPulse: themed("recordingPulse", "#ff3333")
 
-    // ═══════════════════════════════════════════════════════════
-    // BORDER COLORS
-    // ═══════════════════════════════════════════════════════════
+    // ── Borders ──
 
     readonly property color border: themed("border", ramp(background, 0.139))
     readonly property color borderLight: themed("borderLight", ramp(background, 0.209))
     readonly property color borderFocus: themed("borderFocus", accent)
 
-    // ═══════════════════════════════════════════════════════════
-    // METRICS - Spacing
-    // ═══════════════════════════════════════════════════════════
+    // ── Metrics: spacing ──
 
     readonly property int spacingTiny: 4
     readonly property int spacingSmall: 8
@@ -213,9 +148,7 @@ QtObject {
     readonly property int spacingLarge: 24
     readonly property int spacingXL: 32
 
-    // ═══════════════════════════════════════════════════════════
-    // METRICS - Border Radius
-    // ═══════════════════════════════════════════════════════════
+    // ── Metrics: radius ──
 
     readonly property int radiusSmall: 4
     readonly property int radiusMedium: 8
@@ -223,9 +156,7 @@ QtObject {
     readonly property int radiusXL: 16
     readonly property int radiusRound: 999
 
-    // ═══════════════════════════════════════════════════════════
-    // METRICS - Sizes
-    // ═══════════════════════════════════════════════════════════
+    // ── Metrics: sizes ──
 
     readonly property int iconSmall: 16
     readonly property int iconMedium: 24
@@ -239,13 +170,13 @@ QtObject {
     readonly property int sidebarCollapsedWidth: 60
     readonly property int sidebarExpandedWidth: 280
 
-    // Nav rail (app shell) — collapsed = icons only, expanded = icon + label
+    // Nav rail: collapsed is icons only, expanded adds labels
     readonly property int navRailWidthCollapsed: 64
     readonly property int navRailWidthExpanded: 224
-    // Window width below which the rail force-collapses regardless of preference
+    // Below this window width the rail force-collapses regardless of preference
     readonly property int navRailAutoCollapseBelow: 1000
 
-    // Library grid — minimum tile width before columns reflow
+    // Library grid: minimum tile width before columns reflow
     readonly property int cardTileMinimum: 220
 
     readonly property int panelHeaderHeight: 40
@@ -253,9 +184,7 @@ QtObject {
     readonly property int topBarHeight: 40
     readonly property int statusBarHeight: 28
 
-    // ═══════════════════════════════════════════════════════════
-    // ANIMATION DURATIONS
-    // ═══════════════════════════════════════════════════════════
+    // ── Animation durations ──
 
     readonly property int durationInstant: 50
     readonly property int durationFast: 150
@@ -263,13 +192,11 @@ QtObject {
     readonly property int durationSlow: 400
     readonly property int durationVerySlow: 600
 
-    // ═══════════════════════════════════════════════════════════
-    // TYPOGRAPHY
-    // ═══════════════════════════════════════════════════════════
+    // ── Typography ──
+    //
+    // Pass `families` the list: handing font.family a comma-delimited string
+    // makes Qt search for that entire (missing) family name.
 
-    // QFont takes a real family list; passing a comma-delimited string to
-    // font.family makes Qt search for that entire (missing) family name.
-    // Helvetica Neue is the macOS primary; concrete platform fonts follow.
     readonly property string fontFamily: "Helvetica Neue"
     readonly property var fontFamilies: [
         "Helvetica Neue",
@@ -333,9 +260,7 @@ QtObject {
         weight: Font.Bold
     })
 
-    // ═══════════════════════════════════════════════════════════
-    // SHADOWS
-    // ═══════════════════════════════════════════════════════════
+    // ── Shadows ──
 
     readonly property var shadowSmall: {
         "color": Qt.rgba(0, 0, 0, 0.2),
@@ -358,18 +283,13 @@ QtObject {
         "radius": 16
     }
 
-    // Glow for accent elements. T0185: the colour was the hardcoded shipped
-    // cyan, so a picked accent left every glow the old default's.
+    // Glow for accent elements; follows the accent, never a fixed colour.
     readonly property var glowAccent: {
         "color": Qt.rgba(accent.r, accent.g, accent.b, 0.5),
         "horizontalOffset": 0,
         "verticalOffset": 0,
         "radius": 12
     }
-
-    // ═══════════════════════════════════════════════════════════
-    // HELPER FUNCTIONS
-    // ═══════════════════════════════════════════════════════════
 
     function formatTime(ms) {
         if (!ms || ms < 0) return "0:00"
@@ -403,34 +323,21 @@ QtObject {
         return Qt.rgba(color.r, color.g, color.b, alpha)
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // RUNTIME THEME MUTATORS
-    // ═══════════════════════════════════════════════════════════
-
-    // Seeded from main.qml's Component.onCompleted, NOT from here.
+    // ── Runtime theme mutators ──
     //
-    // T0047 first seeded from this singleton's own Component.onCompleted and it
-    // did not take: a QtObject singleton in a qt_add_qml_module is instantiated
-    // lazily at first use, and its completion is not ordered after SettingsBridge's
-    // construction, so the accent landed on the config default only sometimes --
-    // the visible symptom was a stale blue accent from an earlier session
-    // persisting while the persisted value said otherwise. main.qml is the
-    // component that already reads SettingsBridge at completion, so seeding from
-    // there is correctly ordered by construction.
+    // Seeded from main.qml's Component.onCompleted, NOT from this singleton's:
+    // a QtObject singleton in a qt_add_qml_module is instantiated lazily, and
+    // its completion is not ordered after SettingsBridge's construction, so the
+    // accent sometimes landed on the config default only (visible as a stale
+    // accent from an earlier session). main.qml already reads SettingsBridge at
+    // completion, so seeding there is ordered by construction.
 
-    /// #RRGGBBAA -> a real Qt colour.
-    ///
-    /// This is the whole of the T0047 fix's second half. vc::Color writes its
-    /// hex as `#RRGGBBAA`, but Qt parses an 8-digit hex as `#AARRGGBB` -- so
-    /// passing the string through `Qt.color()` reads the ALPHA out of the RED
-    /// channel and the RED out of the alpha. `#000000FF` (config's black, fully
-    /// opaque) became rgba(0,0,0,0): a fully transparent window. On a desktop
-    /// with a blue-toned wallpaper the whole UI then reads as mid blue, because
-    /// what you are seeing is the wallpaper and nothing else. `#00FF88FF`
-    /// (green, opaque) became rgba(255,136,0,0) -- transparent orange.
-    ///
-    /// Parsing by position, rather than trusting a hex parser's byte order, is
-    /// the only way this can be correct for both a 6-digit and an 8-digit value.
+    // #RRGGBBAA -> a Qt colour, parsed by position.
+    //
+    // vc::Color writes #RRGGBBAA but Qt parses an 8-digit hex as #AARRGGBB, so
+    // Qt.color() reads alpha out of red: the shipped opaque black became a
+    // fully transparent window showing the wallpaper. Positional parsing is the
+    // only way to be correct for both 6- and 8-digit values.
     function parseRgbaHex(value) {
         const text = String(value).trim()
         if (text.length === 0 || text.charAt(0) !== "#")
@@ -444,19 +351,14 @@ QtObject {
         const r = channel(0)
         const g = channel(2)
         const b = channel(4)
-        // The 7th and 8th digits are the alpha when present. A 6-digit colour is
-        // opaque by definition, which is what Qt means by omitting it.
+        // Digits 7-8 are alpha when present; 6 digits means opaque.
         const a = digits.length >= 8 ? channel(6) : 1.0
         return Qt.rgba(r, g, b, a)
     }
 
-    /// The inverse of parseRgbaHex, and the reason the pair exists.
-    ///
-    /// Emits "#RRGGBBAA" -- the byte order vc::Color::toHex writes and
-    /// fromHex reads. A Qt color's own toString() emits "#AARRGGBB" when it has
-    /// an alpha, so using it as the write-back string would round-trip the alpha
-    /// into the red channel and back, which is a corruption that survives a save
-    /// and reload rather than being a transient display artefact.
+    // The inverse of parseRgbaHex: emits #RRGGBBAA, the byte order vc::Color
+    // reads and writes. A Qt colour's own toString() emits #AARRGGBB, which
+    // would corrupt the alpha into red and survive a save and reload.
     function toRgbaHex(c) {
         const hex2 = function(v) {
             const s = Math.max(0, Math.min(255, Math.round(v * 255))).toString(16)
@@ -465,22 +367,17 @@ QtObject {
         return ("#" + hex2(c.r) + hex2(c.g) + hex2(c.b) + hex2(c.a)).toUpperCase()
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // CONTRAST
+    // ── Contrast ──
     //
-    // Shown live beside the colour pickers (T0189). A picker that accepts
-    // anything and says nothing is how a user ends up with unreadable grey
-    // text and no explanation.
+    // Shown live beside the colour pickers (T0189): a picker that accepts
+    // anything and says nothing is how a user gets unreadable text.
     //
     // WCAG defines relative luminance on LINEARISED channels, not on the
-    // gamma-encoded BT.601 values that luma() uses. Conflating the two is a
-    // real and common mistake: on a dark background it understates every
-    // ratio. scripts/check-theme-contrast.py made exactly that mistake first
-    // and reported a palette as failing that was comfortably passing, so the
-    // two functions are kept deliberately distinct.
-    // ═══════════════════════════════════════════════════════════
+    // gamma-encoded BT.601 values luma() uses. Conflating them understates
+    // every ratio on a dark background — scripts/check-theme-contrast.py made
+    // that mistake first — so the two functions stay distinct.
 
-    /// WCAG 2.x relative luminance.
+    // WCAG 2.x relative luminance.
     function relativeLuminance(c) {
         const channel = function (v) {
             return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
@@ -488,7 +385,7 @@ QtObject {
         return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
     }
 
-    /// WCAG 2.x contrast ratio, 1.0 to 21.0.
+    // WCAG 2.x contrast ratio, 1.0 to 21.0.
     function contrastRatio(fg, bg) {
         const a = relativeLuminance(fg)
         const b = relativeLuminance(bg)
@@ -497,39 +394,24 @@ QtObject {
         return (hi + 0.05) / (lo + 0.05)
     }
 
-    /// A one-decimal ratio followed by the usual ":1" suffix — the form a person
-    /// can read at a glance. One decimal; a ratio to three places is noise
-    /// pretending to be precision.
-    ///
-    /// The obvious way to document this is to write the example out, and it must
-    /// not be written as a quoted literal: TestVersion's version-literal guard
-    /// flags any string starting with digits-then-a-dot-then-digits, and a
-    /// sample contrast ratio is shaped exactly like a version. The guard is
-    /// right — a literal that shape is nearly always a hardcoded version — so
-    /// this comment has to avoid it rather than the test being loosened.
+    // One decimal plus :1 — readable at a glance; three places is fake
+    // precision. Do not write a sample ratio as a quoted literal here: the
+    // version-literal guard flags any digit-dot-digit string.
     function formatContrast(fg, bg) {
         return contrastRatio(fg, bg).toFixed(1) + ":1"
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // THEME APPLICATION
+    // ── Theme application ──
     //
-    // One entry point: applyThemeById(). Startup seeding (main.qml), the
-    // Settings selector, the colour picker, and reset all go through it, and
-    // it is the only function that assigns `overrides`. There is deliberately
-    // no second apply path in QML or in C++ — if one appears in review it is a
-    // bug, because two paths are how the palette drifts out of sync with the
-    // persisted config (THEME-ENGINE-PLAN.md §8.2).
-    // ═══════════════════════════════════════════════════════════
+    // One entry point: applyThemeById(). Startup seeding, the Settings selector,
+    // the colour picker and reset all go through it, and it is the only
+    // function that assigns `overrides`. A second apply path is a bug: two
+    // paths are how the palette drifts out of sync with the persisted config.
 
-    /// Resolve a requested/stored id into one that can actually be applied.
-    ///
-    /// This is the fallback chain of §6.3, minus the C++ catalog: an unknown
-    /// id resolves to the default rather than to nothing, so the window always
-    /// has a palette. Note what it does NOT do — it does not write the
-    /// fallback back to config.toml. The user's stored selection is theirs; a
-    /// theme that failed to load because its file was temporarily unreadable
-    /// should load on the next launch, not be silently overwritten.
+    // Resolve a requested id into one that can be applied: an unknown id falls
+    // back to the default so the window always has a palette. Deliberately does
+    // NOT write the fallback back to config.toml — a theme that failed to load
+    // once should load on the next launch, not be silently overwritten.
     function resolveThemeId(requested) {
         const id = String(requested === undefined || requested === null ? "" : requested)
                       .trim().toLowerCase()
@@ -537,9 +419,8 @@ QtObject {
             return customThemeId
         if (id.length === 0)
             return ThemeDefinitions.defaultId
-        // 'dark' is the pre-engine id. It was stored but never consumed, so
-        // every existing config has it. Mapping it to chadvis-dark is what
-        // stops the engine from silently changing anyone's look on upgrade.
+        // 'dark' is the pre-engine id that every existing config carries;
+        // mapping it to chadvis-dark keeps the look unchanged on upgrade.
         if (id === "dark")
             return ThemeDefinitions.fallbackId
         if (ThemeDefinitions.has(id))
@@ -547,7 +428,6 @@ QtObject {
         return ThemeDefinitions.defaultId
     }
 
-    /// The theme ids a user can pick, in display order.
     function availableThemeIds() {
         return ThemeDefinitions.ids()
     }
@@ -566,9 +446,8 @@ QtObject {
         return definition ? definition.description : ""
     }
 
-    /// `custom` is not a definition and is never a file: it is the user's own
-    /// accent and background, read back from the persisted colours, with every
-    /// other token derived (THEME-ENGINE-PLAN.md §7.3).
+    // `custom` is never a file: the persisted accent and background, with all
+    // other tokens derived.
     function customOverrides() {
         return {
             accent: toRgbaHex(parseRgbaHex(SettingsBridge.accentColor)),
@@ -576,15 +455,10 @@ QtObject {
         }
     }
 
-    /**
-     * Apply a theme by id. The one path startup, Settings and reset share.
-     *
-     * Does NOT write `SettingsBridge.themeName` — that is the commit, and the
-     * Settings panel owns it, so selecting a theme can preview live without
-     * persisting (§8.2). It DOES write the derived accent/background, because
-     * those two keys stay in config.toml for compatibility with existing
-     * installs and every other build that reads them (§7.1).
-     */
+    // Does NOT write SettingsBridge.themeName — that is the Settings panel's
+    // commit, so selecting a theme previews live without persisting. It DOES
+    // write the derived accent/background, which stay in config.toml for real
+    // builds that read them.
     function applyThemeById(requested) {
         const id = resolveThemeId(requested)
         if (id === customThemeId) {
@@ -597,33 +471,22 @@ QtObject {
         commit()
     }
 
-    /**
-     * Persist the two derived base colours, then announce the change once.
-     *
-     * `accent` and `background` are bindings on `overrides`, which was just
-     * reassigned. QML re-evaluates a dirty binding when it is read, so the two
-     * reads below see the NEW colours — that ordering is the one thing this file
-     * cannot verify by inspection, which is why `overrides` is assigned wholesale
-     * rather than mutated (`replacingOverridesInvalidatesTheTokens` in
-     * tests/unit/core/test_ThemeQml.cpp pins the invalidation; the persistence
-     * side is not tested here because it would write to the real config.toml).
-     *
-     * One themeChanged() per theme, not one per token. The tokens are bindings;
-     * the signal exists for things that are not.
-     */
+    // Persist the two derived bases, then announce once.
+    //
+    // `accent` and `background` are bindings on `overrides`, just reassigned;
+    // QML re-evaluates a dirty binding when it is read, so these two reads see
+    // the new colours. That ordering is why `overrides` is assigned wholesale;
+    // test_ThemeQml.cpp pins the invalidation. The persistence side is untested
+    // because it would write the real config.toml.
     function commit() {
         SettingsBridge.accentColor = toRgbaHex(accent)
         SettingsBridge.backgroundColor = toRgbaHex(background)
         themeChanged()
     }
 
-    /**
-     * Edit one base colour of the current theme. This is the colour picker's
-     * entry point, and picking a colour means "this is now mine": the active
-     * theme becomes `custom`, carrying over whatever the previous theme
-     * supplied so that editing the accent of, say, gruvbox keeps gruvbox's
-     * text and border colours instead of reverting to a bare ramp.
-     */
+    // The colour picker's entry point. Picking a colour means the theme is now
+    // the user's own: it becomes `custom` carrying over the previous theme's
+    // tokens, so editing e.g. gruvbox's accent keeps gruvbox's text and borders.
     function applyAccent(baseColor) {
         theme.overrides = Object.assign({}, theme.overrides,
                                         { accent: toRgbaHex(parseRgbaHex(baseColor)) })
@@ -631,7 +494,7 @@ QtObject {
         commit()
     }
 
-    /// See applyAccent. Same mechanism, different base.
+    // See applyAccent. Same mechanism, different base.
     function applyBackground(baseColor) {
         theme.overrides = Object.assign({}, theme.overrides,
                                         { background: toRgbaHex(parseRgbaHex(baseColor)) })

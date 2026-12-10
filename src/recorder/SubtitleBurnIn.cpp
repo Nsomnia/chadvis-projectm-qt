@@ -1,18 +1,14 @@
-// Version: 1.0.0
-// Description: Optional post-pass: burn a subtitle track into a finished file.
+// SubtitleBurnIn.cpp - optional post-pass: burn a subtitle track into a finished
+// file. See the header for why libavfilter is optional and why there are two gates.
 //
-// See SubtitleBurnIn.hpp for why libavfilter is optional and why there are two
-// gates. This file is ALWAYS compiled. With CHADVIS_HAS_AVFILTER it holds the
-// real filter-graph implementation; without it, this same translation unit holds
-// the stub that makes burnInUnavailableReason() explain the absence and returns
-// an error from every entry point. One file, two bodies, one set of symbols
-// either way -- so an optional dependency can never become a link error of the
-// whole application on a stripped distro, which is the entire point of the gate.
+// This file is ALWAYS compiled: with CHADVIS_HAS_AVFILTER it holds the filter graph,
+// without it the stub that makes burnInUnavailableReason() explain the absence. One
+// file, two bodies, one set of symbols — an optional dependency must never become a
+// link error on a stripped distro.
 //
-// The corollary is load-bearing: do NOT gate this file in cmake/Sources.cmake on
-// CHADVIS_HAS_AVFILTER. Doing so once removed the very translation unit that
-// holds the stub, leaving vc::burnIn* undefined and turning every reference into
-// a link failure. The macro in cmake/TargetSetup.cmake is the only gate.
+// Load-bearing corollary: do NOT gate this file in cmake/Sources.cmake. Doing so once
+// removed the translation unit holding the stub, leaving vc::burnIn* undefined. The
+// macro in cmake/TargetSetup.cmake is the only gate.
 
 #include "SubtitleBurnIn.hpp"
 #include "BuildConfig.hpp"
@@ -48,11 +44,10 @@ extern "C" {
 
 namespace vc {
 
-// ── Compiled out ─────────────────────────────────────────────────────────────
+// ── Compiled out ──
 //
-// The whole feature, in three functions, when there is no libavfilter. The
-// recorder, the Suno client and the player are all unaffected: nothing in them
-// references anything below.
+// The whole feature in three functions when there is no libavfilter; nothing else in
+// the tree references anything below.
 
 #if !CHADVIS_HAS_AVFILTER
 
@@ -75,15 +70,13 @@ Result<void> burnInSubtitles(const BurnInOptions&) {
 
 namespace {
 
-/// The filter that renders. `ass` is the .ass-specific one and is preferred;
-/// `subtitles` is the general filter, accepted as a fallback so a build shipping
-/// only that one still works. Both are libass-backed and take the same options,
-/// so one argument string serves either.
+/// The rendering filter: `ass` preferred, `subtitles` as a fallback for a build
+/// shipping only that one. Both are libass-backed and take the same options, so one
+/// argument string serves either.
 ///
-/// Measured on this machine (FFmpeg 9.0.1, libavfilter 12.1.101): both present.
-/// Measured because "the library links" is not "the filter exists" -- a
-/// libavfilter built without libass has neither, and that is a runtime fact no
-/// configure-time check can see.
+/// Measured present on FFmpeg 9.0.1 / libavfilter 12.1.101, and measured because
+/// "the library links" is not "the filter exists" — a libavfilter without libass has
+/// neither, and no configure-time check can see that.
 const char* findRenderFilter() {
   static const char* const kCandidates[] = {"ass", "subtitles"};
   for (const char* name : kCandidates) {
@@ -96,11 +89,9 @@ const char* findRenderFilter() {
 
 /// Escape a path for a libavfilter option value.
 ///
-/// The filter argument parser splits on `:` and consumes `\`, so an unescaped
-/// Windows path (`C:\Users\...`) reads as option separators and the graph fails
-/// to configure with a message naming neither the path nor the cause. The
-/// backslash is escaped too, and before the character, because the escape
-/// character is itself consumed by the parser.
+/// The parser splits on `:` and consumes `\`, so an unescaped Windows path reads as
+/// option separators and the graph fails to configure naming neither path nor cause.
+/// The backslash is escaped too, and first, because the parser consumes it.
 std::string escapeFilterValue(const std::string& value) {
   std::string escaped;
   escaped.reserve(value.size() + 8);
@@ -125,11 +116,9 @@ std::string renderFilterArgs(const BurnInOptions& options, const int width,
             std::to_string(height);
   }
   if (!options.fontsDir.empty()) {
-    // A *directory* added to the font search path, which is the filter's only
-    // font option. There is no per-filter font override: which face renders and
-    // how large it is come from the script's [V4+ Styles] row, which is where the
-    // karaoke writer put them deliberately. So "change the font and re-run" is
-    // an edit to the document plus a re-run of this pass -- not a parameter here.
+    // A directory on the font search path, the filter's only font option. Face and
+    // size come from the script's [V4+ Styles] row, so "change the font and re-run"
+    // means editing the document, not passing a parameter.
     args += ":fontsdir=" + escapeFilterValue(options.fontsDir.string());
   }
   return args;
@@ -382,15 +371,13 @@ Result<void> burnInSubtitles(const BurnInOptions& options) {
     pixelFormat = "yuv420p";
   }
 
-  // One buffer, declared from the input, with the input's own time base so frame
-  // timestamps pass through unrescaled.
+  // One buffer, declared from the input, in the input's time base so timestamps
+  // pass through unrescaled.
   //
-  // An *argument string*, not an AVDictionary: avfilter_graph_create_filter's
-  // fourth parameter is `const char *args` and its fifth is `void *opaque`, so a
-  // dictionary handed over there compiles, links, and fails at runtime with
-  // EPERM from inside the filter's init. Measured: a buffer built that way
-  // returns "Operation not permitted" on FFmpeg 9.0.1 while the identical
-  // `video_size=...:pix_fmt=...` string configures cleanly.
+  // An argument string, not an AVDictionary: avfilter_graph_create_filter takes
+  // `const char *args` then `void *opaque`, so a dictionary there compiles, links,
+  // and fails at runtime with EPERM from the filter's init (measured on FFmpeg 9.0.1
+  // while the identical video_size/pix_fmt string configures cleanly).
   const char* inputPixelFormat = av_get_pix_fmt_name(
       static_cast<AVPixelFormat>(inVideo->codecpar->format));
   if (inputPixelFormat == nullptr) {
@@ -447,11 +434,9 @@ Result<void> burnInSubtitles(const BurnInOptions& options) {
                              ffmpegError(ret));
   }
 
-  // source -> render -> format -> sink. All three links, in that order: an
-  // unlinked source is not caught by avfilter_link and surfaces instead as
-  // EPERM from avfilter_graph_config with "Output pad ... not connected to any
-  // destination", which names neither the missing link nor the file. Measured on
-  // FFmpeg 9.0.1.
+  // source -> render -> format -> sink, all three links in order: an unlinked source
+  // is not caught by avfilter_link but by avfilter_graph_config as EPERM, "Output pad
+  // ... not connected to any destination" — naming neither the link nor the file.
   ret = avfilter_link(chain.source, 0, render, 0);
   if (ret < 0) {
     return Result<void>::err("Failed to link the filter source: " +
@@ -507,12 +492,9 @@ Result<void> burnInSubtitles(const BurnInOptions& options) {
     if (writeFailed) {
       return;
     }
-    // Read the length BEFORE the muxer runs. av_interleaved_write_frame takes
-    // ownership of the packet and blanks it on success (size -> 0,
-    // pts -> AV_NOPTS_VALUE), so reading afterwards yields 0 for every packet
-    // that actually reached the file -- which is why this pass logged
-    // "wrote <file> (0 bytes)" on every single success. Third instance of this
-    // defect; the recorder had the same one in writePacket.
+    // Read the length BEFORE the muxer runs: av_interleaved_write_frame owns and
+    // blanks the packet on success (size 0, pts AV_NOPTS_VALUE), so reading after
+    // gave "wrote <file> (0 bytes)" on every success — the same defect writePacket had.
     const int payloadBytes = out->size;
     const int written =
         av_interleaved_write_frame(output.get(), out);
