@@ -264,6 +264,7 @@ set(QML_SOURCES
     src/qml/components/PlaylistStrip.qml
     src/qml/views/LibraryView.qml
     src/qml/views/DiscoverView.qml
+    src/qml/views/BrowseView.qml
     src/qml/views/NotificationsView.qml
     src/qml/views/ListenView.qml
     src/qml/panels/settings/PerformanceSettings.qml

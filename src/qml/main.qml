@@ -30,6 +30,7 @@ ApplicationWindow {
         "lineage":  { label: "Lineage" },
         "notifications": { label: "Notifications" },
         "discover": { label: "Explore" },
+        "browse":   { label: "Browse" },
         "create":   { label: "Create" },
         "listen":   { label: "Listen" },
         "video":    { label: "Video" },
@@ -96,7 +97,7 @@ ApplicationWindow {
     readonly property bool fullscreenActive: visibility === Window.FullScreen
 
     readonly property var contentViews: ["library", "lineage", "notifications", "discover",
-                                        "create", "listen", "video"]
+                                        "browse", "create", "listen", "video"]
 
     // Geometry is captured on the way in and re-applied on the way out: Qt does
     // not guarantee that leaving fullscreen restores the previous size, and a
@@ -458,6 +459,18 @@ ApplicationWindow {
                 onNavigateRequested: function(viewId) {
                     mainWindow.navigate(viewId)
                 }
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Theme.durationNormal
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
+
+            BrowseView {
+                anchors.fill: parent
+                visible: mainWindow.activeView === "browse"
+                opacity: visible ? 1 : 0
                 Behavior on opacity {
                     NumberAnimation {
                         duration: Theme.durationNormal

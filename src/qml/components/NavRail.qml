@@ -47,6 +47,7 @@ Rectangle {
         { id: "lineage",  label: "Lineage",  icon: iconUrl("random") },
         { id: "notifications", label: "Notifications", icon: iconUrl("suno") },
         { id: "discover", label: "Explore",  icon: iconUrl("suno") },
+        { id: "browse",   label: "Browse",   icon: iconUrl("suno") },
         { id: "create",   label: "Create",   icon: iconUrl("suno") },
         { id: "listen",   label: "Listen",   icon: iconUrl("playback") },
         { id: "video",    label: "Video",    icon: iconUrl("overlay") },
