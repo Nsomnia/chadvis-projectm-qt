@@ -318,4 +318,31 @@ void SunoMutationsSection::setPlaylistTrashed(const QString& playlistId, const b
     }
 }
 
+void SunoMutationsSection::setClipReaction(const QString& clipId, const QString& reaction) {
+    // The captured vocabulary is exactly LIKE/DISLIKE/null (§5.13). "" clears.
+    // Any other string is refused through the single emit path rather than
+    // guessed onto a member the caller did not ask for.
+    std::optional<vc::suno::ReactionType> parsed;
+    if (reaction == QLatin1String("LIKE")) {
+        parsed = vc::suno::ReactionType::Like;
+    } else if (reaction == QLatin1String("DISLIKE")) {
+        parsed = vc::suno::ReactionType::Dislike;
+    } else if (!reaction.isEmpty()) {
+        settle(static_cast<int>(MutationVerb::UpdateReactionType), clipId,
+               static_cast<int>(MutationOutcome::Refused),
+               QStringLiteral("A reaction must be LIKE, DISLIKE or empty to clear it, "
+                              "so nothing was sent."));
+        return;
+    }
+    if (auto* m = ensureService()) {
+        (void)m->setReaction(clipId, parsed);
+    }
+}
+
+void SunoMutationsSection::createPlaylist(const QString& name, const QString& description) {
+    if (auto* m = ensureService()) {
+        (void)m->createPlaylist(name, description);
+    }
+}
+
 } // namespace qml_bridge

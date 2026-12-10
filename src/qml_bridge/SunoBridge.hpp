@@ -20,6 +20,14 @@ class SunoPlaylistService;
 class SunoGenerationService;
 class SunoClipDetailService;
 class SunoAudioUploadService;
+class SunoAlbumsService;
+class SunoHooksService;
+class SunoPersonaService;
+class SunoStemService;
+class SunoSearchService;
+class SunoPreferencesService;
+class SunoFreeReadsService;
+class SunoCoverArtService;
 namespace auth {
 class SunoOAuthLoopback;
 }
@@ -124,6 +132,48 @@ class SunoBridge : public QObject,
     /// True while at least one mutation is waiting for its reply.
     Q_PROPERTY(bool mutationsBusy READ mutationsBusy NOTIFY mutationsBusyChanged)
 
+    // ── Browse surfaces ──
+    // Albums, Hooks, Personas, omniSearch, Listen-for-Credits (read side),
+    // challenge progress and cover-art suggestions. These services existed and
+    // were tested but had no bridge or UI; each group has one NOTIFY signal
+    // covering its list, flags and error, and rows are the server's own fields
+    // converted verbatim (no invented schema).
+    Q_PROPERTY(QVariantList albums READ albums NOTIFY albumsChanged)
+    Q_PROPERTY(bool albumsLoading READ albumsLoading NOTIFY albumsChanged)
+    Q_PROPERTY(QString albumsError READ albumsError NOTIFY albumsChanged)
+    Q_PROPERTY(QVariantList userHooks READ userHooks NOTIFY hooksChanged)
+    Q_PROPERTY(QVariantList likedHooks READ likedHooks NOTIFY hooksChanged)
+    Q_PROPERTY(QVariantList suggestedHooks READ suggestedHooks NOTIFY hooksChanged)
+    Q_PROPERTY(bool hooksLoading READ hooksLoading NOTIFY hooksChanged)
+    Q_PROPERTY(QString hooksError READ hooksError NOTIFY hooksChanged)
+    Q_PROPERTY(QVariantList personas READ personas NOTIFY personasChanged)
+    Q_PROPERTY(bool personasLoading READ personasLoading NOTIFY personasChanged)
+    Q_PROPERTY(bool personaCreating READ personaCreating NOTIFY personasChanged)
+    Q_PROPERTY(QString personasError READ personasError NOTIFY personasChanged)
+    /// Stem state: `processed_clip_id`, `status`, `vocal_audio_url` (empty until
+    /// the server reports the finished stem).
+    Q_PROPERTY(QVariantMap stemState READ stemState NOTIFY stemChanged)
+    Q_PROPERTY(bool stemBusy READ stemBusy NOTIFY stemChanged)
+    Q_PROPERTY(QString stemError READ stemError NOTIFY stemChanged)
+    Q_PROPERTY(QVariantList searchResults READ searchResults NOTIFY searchChanged)
+    Q_PROPERTY(QVariantList searchSuggestions READ searchSuggestions NOTIFY searchChanged)
+    Q_PROPERTY(QString searchFeedTitle READ searchFeedTitle NOTIFY searchChanged)
+    Q_PROPERTY(bool searchLoading READ searchLoading NOTIFY searchChanged)
+    Q_PROPERTY(QString searchError READ searchError NOTIFY searchChanged)
+    /// Listen-for-Credits summary object, verbatim (tasks/credits counters).
+    /// Read-only: submit is captcha-gated server-side and is never attempted.
+    Q_PROPERTY(QVariantMap listenSummary READ listenSummary NOTIFY listenChanged)
+    Q_PROPERTY(QVariantMap challengeProgress READ challengeProgress NOTIFY listenChanged)
+    Q_PROPERTY(bool listenLoading READ listenLoading NOTIFY listenChanged)
+    Q_PROPERTY(QString listenError READ listenError NOTIFY listenChanged)
+    /// Cover-art suggestions: `{slug, label, prompt}` rows, raw.
+    Q_PROPERTY(QVariantList coverArtSuggestions READ coverArtSuggestions NOTIFY coverArtChanged)
+    /// Last generated cover image: `image_url`, `image_s3_id`, `upload_id`.
+    /// `image_s3_id` is what `setPlaylistCoverImage` consumes.
+    Q_PROPERTY(QVariantMap coverArtImage READ coverArtImage NOTIFY coverArtChanged)
+    Q_PROPERTY(bool coverArtBusy READ coverArtBusy NOTIFY coverArtChanged)
+    Q_PROPERTY(QString coverArtError READ coverArtError NOTIFY coverArtChanged)
+
 public:
     explicit SunoBridge(QObject* parent = nullptr);
     ~SunoBridge() override;
@@ -187,6 +237,34 @@ public:
     bool mutationsAvailable() const;
     QString mutationsUnavailableReason() const;
     bool mutationsBusy() const;
+    QVariantList albums() const { return albums_; }
+    bool albumsLoading() const;
+    QString albumsError() const { return albumsError_; }
+    QVariantList userHooks() const { return userHooks_; }
+    QVariantList likedHooks() const { return likedHooks_; }
+    QVariantList suggestedHooks() const { return suggestedHooks_; }
+    bool hooksLoading() const;
+    QString hooksError() const { return hooksError_; }
+    QVariantList personas() const { return personas_; }
+    bool personasLoading() const;
+    bool personaCreating() const;
+    QString personasError() const { return personasError_; }
+    QVariantMap stemState() const { return stemState_; }
+    bool stemBusy() const;
+    QString stemError() const { return stemError_; }
+    QVariantList searchResults() const { return searchResults_; }
+    QVariantList searchSuggestions() const { return searchSuggestions_; }
+    QString searchFeedTitle() const { return searchFeedTitle_; }
+    bool searchLoading() const;
+    QString searchError() const { return searchError_; }
+    QVariantMap listenSummary() const { return listenSummary_; }
+    QVariantMap challengeProgress() const { return challengeProgress_; }
+    bool listenLoading() const;
+    QString listenError() const { return listenError_; }
+    QVariantList coverArtSuggestions() const { return coverArtSuggestions_; }
+    QVariantMap coverArtImage() const { return coverArtImage_; }
+    bool coverArtBusy() const;
+    QString coverArtError() const { return coverArtError_; }
 
 public slots:
     Q_INVOKABLE void generate(const QString& prompt, const QString& tags, bool instrumental,
@@ -216,6 +294,41 @@ public slots:
     Q_INVOKABLE void submitGeneration(const QString& prompt, const QString& tags,
                                       const QString& title, bool instrumental,
                                       const QString& model, const QString& captchaToken);
+    /// Same submit with the two parameters the simple form hides:
+    /// `title` (empty derives from the prompt) and `negativeTags`.
+    Q_INVOKABLE void submitGenerationFull(const QString& prompt, const QString& tags,
+                                          const QString& title, const QString& negativeTags,
+                                          bool instrumental, const QString& model,
+                                          const QString& captchaToken);
+    /// Browse surfaces (see the property block). All are no-ops until signed in.
+    Q_INVOKABLE void refreshAlbums();
+    Q_INVOKABLE void refreshHooks();
+    Q_INVOKABLE void refreshPersonas();
+    /// Spends credits (`POST /persona/create/`): needs the root clip and the
+    /// processed vocal-stem id from `submitStem`. Refused locally without both.
+    Q_INVOKABLE void createPersona(const QString& rootClipId, const QString& voxAudioId,
+                                   const QString& name, const QString& description, bool isPublic,
+                                   double vocalStartS, double vocalEndS, const QString& styles,
+                                   const QStringList& clips);
+    /// Vocal stem over a caller-selected range, then `pollStem` for the result.
+    Q_INVOKABLE void submitStem(const QString& clipId, double vocalStartS, double vocalEndS);
+    Q_INVOKABLE void pollStem(const QString& processedClipId);
+    /// `POST /unified/search/omnisearch`. `completionMethod` is caller-supplied
+    /// because no value was captured; the UI presets "enter".
+    Q_INVOKABLE void omniSearch(const QString& term, const QString& completionMethod);
+    /// Keystroke suggestions (`suggestion_size` 5, `content_size` 10).
+    Q_INVOKABLE void suggestSearch(const QString& term);
+    /// Listen-for-Credits reads (all six sections) plus challenge progress.
+    Q_INVOKABLE void refreshListenCredits();
+    Q_INVOKABLE void refreshCoverArtSuggestions();
+    /// `POST /gen/prompt_image/`; the resulting `image_s3_id` feeds
+    /// `setPlaylistCoverImage`.
+    Q_INVOKABLE void generateCoverArt(const QString& prompt);
+    /// Captured reaction write (`update_reaction_type`): "LIKE", "DISLIKE" or
+    /// "" to clear. Anything else is refused locally before any request.
+    Q_INVOKABLE void setClipReaction(const QString& clipId, const QString& reaction);
+    /// `POST /playlist/create/`; the bridge re-reads the playlist list on accept.
+    Q_INVOKABLE void createPlaylist(const QString& name, const QString& description);
     Q_INVOKABLE void refreshPlaylists();
     /// Open one playlist and reset `playlistClips` to its first page.
     Q_INVOKABLE void openPlaylist(const QString& playlistId);
@@ -353,6 +466,13 @@ signals:
     void libraryRefreshRecommended();
     void mutationsAvailableChanged();
     void mutationsBusyChanged();
+    void albumsChanged();
+    void hooksChanged();
+    void personasChanged();
+    void stemChanged();
+    void searchChanged();
+    void listenChanged();
+    void coverArtChanged();
 
 private slots:
     void onLibraryUpdated();
@@ -398,6 +518,17 @@ private:
     void setPlaylistsError(const QString& message);
     void ensureAudioUploadService();
     void destroyAudioUploadService();
+    // Browse services: lazily built on the signed-in client, torn down with it.
+    void ensureBrowseServices();
+    void destroyBrowseServices();
+    void onAlbumsChanged();
+    void onHooksChanged();
+    void onPersonasChanged();
+    void onStemChanged();
+    void onSearchChanged();
+    void onListenChanged();
+    void onFreeReadsChanged();
+    void onCoverArtChanged();
     void setDiscoverError(const QString& message);
     void setNotificationsError(const QString& message);
     QString clipTitle(const QString& clipId) const;
@@ -440,10 +571,40 @@ private:
     QString pendingTags_;
     QString pendingTitle_;
     QString pendingModel_;
+    QString pendingNegativeTags_;
     QString pendingCaptchaToken_;
     bool pendingInstrumental_{false};
     bool generationCaptchaRequired_{false};
     vc::suno::SunoAudioUploadService* audioUploadService_{nullptr};
+    // Browse state (converted verbatim from the services' raw objects).
+    QVariantList albums_;
+    QString albumsError_;
+    QVariantList userHooks_;
+    QVariantList likedHooks_;
+    QVariantList suggestedHooks_;
+    QString hooksError_;
+    QVariantList personas_;
+    QString personasError_;
+    QVariantMap stemState_;
+    QString stemError_;
+    QVariantList searchResults_;
+    QVariantList searchSuggestions_;
+    QString searchFeedTitle_;
+    QString searchError_;
+    QVariantMap listenSummary_;
+    QVariantMap challengeProgress_;
+    QString listenError_;
+    QVariantList coverArtSuggestions_;
+    QVariantMap coverArtImage_;
+    QString coverArtError_;
+    vc::suno::SunoAlbumsService* albumsService_{nullptr};
+    vc::suno::SunoHooksService* hooksService_{nullptr};
+    vc::suno::SunoPersonaService* personaService_{nullptr};
+    vc::suno::SunoStemService* stemService_{nullptr};
+    vc::suno::SunoSearchService* searchService_{nullptr};
+    vc::suno::SunoPreferencesService* preferencesService_{nullptr};
+    vc::suno::SunoFreeReadsService* freeReadsService_{nullptr};
+    vc::suno::SunoCoverArtService* coverArtService_{nullptr};
     /// Mutation surface: service lifetime, the verbs and settled-result routing.
     SunoMutationsSection* mutations_{nullptr};
     /// Download surface: downloader borrow, per-clip status, save-vs-play latch

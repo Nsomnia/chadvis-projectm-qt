@@ -61,6 +61,10 @@ public:
     void setPlaylistCoverImage(const QString& playlistId, const QString& imageId);
     void setClipTrashed(const QStringList& clipIds, bool trashed);
     void setPlaylistTrashed(const QString& playlistId, bool trashed);
+    /// `reaction` is "LIKE", "DISLIKE" or "" (clear). Anything else is refused
+    /// locally through the settled signal, never mapped onto a member.
+    void setClipReaction(const QString& clipId, const QString& reaction);
+    void createPlaylist(const QString& name, const QString& description);
 
 signals:
     void availabilityChanged();

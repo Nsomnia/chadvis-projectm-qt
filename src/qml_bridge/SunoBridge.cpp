@@ -4,6 +4,7 @@
 #include <QStringList>
 #include <QVariantMap>
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "core/Config.hpp"
@@ -22,6 +23,14 @@
 #include "suno/SunoClipDetailService.hpp"
 #include "suno/SunoGenerationService.hpp"
 #include "suno/SunoPlaylistService.hpp"
+#include "suno/SunoAlbumsService.hpp"
+#include "suno/SunoHooksService.hpp"
+#include "suno/SunoPersonaService.hpp"
+#include "suno/SunoStemService.hpp"
+#include "suno/SunoSearchService.hpp"
+#include "suno/SunoPreferencesService.hpp"
+#include "suno/SunoFreeReadsService.hpp"
+#include "suno/SunoCoverArtService.hpp"
 #include "suno/auth/AuthCoordinator.hpp"
 #include "suno/auth/CredentialStore.hpp"
 #include "suno/auth/SunoOAuthLoopback.hpp"
@@ -34,6 +43,7 @@ vc::suno::SunoClient* SunoBridge::s_client = nullptr;
 
 SunoBridge::~SunoBridge() {
     destroyAudioUploadService();
+    destroyBrowseServices();
     if (mutations_) {
         mutations_->detach();
     }
@@ -83,6 +93,41 @@ constexpr vc::suno::FeatureGate kGatesImplementedByThisBuild[]{
 QString generationUnavailableMessage() {
     return QStringLiteral("Generation is unavailable because the required Suno CAPTCHA token flow "
                           "is not supported. No request was sent.");
+}
+
+// Verbatim JSON -> QVariant conversion for the browse services, whose inner
+// shapes were not captured key-for-key. Values pass through untouched; QML
+// reads the keys it needs and falls back gracefully on the rest.
+QVariantMap jsonToVariantMap(const QJsonObject& object) {
+    QVariantMap map;
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        map[it.key()] = it.value().toVariant();
+    }
+    return map;
+}
+
+QVariantList jsonObjectsToVariantList(const QList<QJsonObject>& objects) {
+    QVariantList list;
+    list.reserve(objects.size());
+    for (const QJsonObject& object : objects) {
+        list.push_back(jsonToVariantMap(object));
+    }
+    return list;
+}
+
+QVariantList jsonArrayToVariantList(const QJsonArray& array) {
+    QVariantList list;
+    list.reserve(array.size());
+    for (const QJsonValue& value : array) {
+        if (value.isObject()) {
+            list.push_back(jsonToVariantMap(value.toObject()));
+        } else {
+            QVariantMap row;
+            row[QStringLiteral("value")] = value.toVariant();
+            list.push_back(row);
+        }
+    }
+    return list;
 }
 
 QVariantMap toDiscoverClip(const vc::suno::SunoClip& clip) {
@@ -185,6 +230,14 @@ SunoBridge::SunoBridge(QObject* parent) : QObject(parent) {
     connect(mutations_, &SunoMutationsSection::clipSettled, this, &SunoBridge::clipMutationSettled);
     connect(mutations_, &SunoMutationsSection::playlistSettled, this,
             &SunoBridge::playlistMutationSettled);
+    // An accepted create is not in the list yet: re-read it so the new playlist shows.
+    connect(mutations_, &SunoMutationsSection::playlistSettled, this,
+            [this](const QString&, const QString& verb, const QString& outcome, const QString&) {
+                if (verb == QLatin1String("playlist-create")
+                    && outcome == QLatin1String("accepted")) {
+                    refreshPlaylists();
+                }
+            });
     connect(mutations_, &SunoMutationsSection::libraryRefreshRecommended, this,
             &SunoBridge::libraryRefreshRecommended);
     // The section reports a refusal or a rejection; the bridge keeps the one
@@ -235,6 +288,7 @@ void SunoBridge::setSunoController(vc::suno::SunoController* controller) {
             bridgeInstance->destroyPlaylistService();
             bridgeInstance->destroyGenerationService();
             bridgeInstance->destroyClipDetailService();
+            bridgeInstance->destroyBrowseServices();
             // The downloader is a child of the outgoing controller and
             // disconnecting it does not reach its children, so drop the borrow;
             // the next attach() resolves the new one.
@@ -271,6 +325,7 @@ void SunoBridge::setSunoController(vc::suno::SunoController* controller) {
             bridgeInstance->destroyPlaylistService();
             bridgeInstance->destroyGenerationService();
             bridgeInstance->destroyClipDetailService();
+            bridgeInstance->destroyBrowseServices();
             // The mutation service is dropped too: it borrows the resolver out of
             // an account that no longer exists.
             if (bridgeInstance->mutations_) {
@@ -298,6 +353,7 @@ void SunoBridge::wireControllerSignals() {
     ensureNotificationService();
     ensureExploreService();
     ensureAudioUploadService();
+    ensureBrowseServices();
     // Attaching re-points the gate resolver instead of building a new service:
     // the resolver lives inside SunoAccountManager, which is replaced on every
     // sign-in, so a pointer captured at construction would dangle.
@@ -597,6 +653,13 @@ void SunoBridge::generate(const QString& prompt, const QString& tags, bool instr
 void SunoBridge::submitGeneration(const QString& prompt, const QString& tags,
                                   const QString& title, bool instrumental,
                                   const QString& model, const QString& captchaToken) {
+    submitGenerationFull(prompt, tags, title, {}, instrumental, model, captchaToken);
+}
+
+void SunoBridge::submitGenerationFull(const QString& prompt, const QString& tags,
+                                      const QString& title, const QString& negativeTags,
+                                      bool instrumental, const QString& model,
+                                      const QString& captchaToken) {
     ensureGenerationService();
     if (!generationService_) {
         setErrorMessage(QStringLiteral("Generation is unavailable in this build."));
@@ -605,6 +668,7 @@ void SunoBridge::submitGeneration(const QString& prompt, const QString& tags,
     pendingPrompt_ = prompt;
     pendingTags_ = tags;
     pendingTitle_ = title.isEmpty() ? prompt.left(60) : title;
+    pendingNegativeTags_ = negativeTags;
     pendingModel_ = model;
     pendingInstrumental_ = instrumental;
     pendingCaptchaToken_ = captchaToken;
@@ -1590,9 +1654,9 @@ void SunoBridge::ensureGenerationService() {
                 if (!generationService_ || generationService_->preflight().required) {
                     return;
                 }
-                generationService_->submit({pendingPrompt_, pendingTags_, pendingTitle_, {},
-                                            pendingModel_, pendingInstrumental_,
-                                            pendingCaptchaToken_,
+                generationService_->submit({pendingPrompt_, pendingTags_, pendingTitle_,
+                                            pendingNegativeTags_, pendingModel_,
+                                            pendingInstrumental_, pendingCaptchaToken_,
                                             generationService_->preflight().captchaVersion});
             });
     connect(generationService_, &vc::suno::SunoGenerationService::captchaRequired,
@@ -1800,6 +1864,370 @@ void SunoBridge::setPlaylistsError(const QString& message) {
     }
     playlistsError_ = message;
     emit playlistsErrorChanged();
+}
+
+// ── Mutation forwards added with the browse surfaces ─────────────────────────
+
+void SunoBridge::setClipReaction(const QString& clipId, const QString& reaction) {
+    if (mutations_) {
+        mutations_->setClipReaction(clipId, reaction);
+    }
+}
+
+void SunoBridge::createPlaylist(const QString& name, const QString& description) {
+    if (mutations_) {
+        mutations_->createPlaylist(name, description);
+    }
+}
+
+// ── Browse surfaces ──────────────────────────────────────────────────────────
+// Each service is built once per signed-in client and dropped with it. Rows are
+// the server's own objects converted verbatim; no field is invented here.
+
+namespace {
+
+QVariantMap toPersonaVariant(const vc::suno::SunoPersonaService::Persona& persona) {
+    QVariantMap row = jsonToVariantMap(persona.raw);
+    row[QStringLiteral("id")] = persona.id;
+    row[QStringLiteral("name")] = persona.name;
+    return row;
+}
+
+QVariantMap toStemVariant(const vc::suno::SunoStemService& stem) {
+    const auto& submit = stem.submitState();
+    const auto& poll = stem.pollState();
+    QVariantMap row;
+    row[QStringLiteral("processed_clip_id")] = submit.processedClipId;
+    // The poll answer is the newer state; the submit answer stands until it arrives.
+    row[QStringLiteral("status")] =
+            poll.statusText.isEmpty() ? submit.statusText : poll.statusText;
+    row[QStringLiteral("vocal_audio_url")] = poll.vocalAudioUrl;
+    return row;
+}
+
+QVariantMap toCoverArtImageVariant(const vc::suno::SunoCoverArtService::Image& image) {
+    QVariantMap row;
+    if (image.isEmpty()) {
+        return row;
+    }
+    row[QStringLiteral("image_url")] = image.imageUrl;
+    row[QStringLiteral("image_s3_id")] = image.imageS3Id;
+    row[QStringLiteral("upload_id")] = image.uploadId;
+    return row;
+}
+
+} // namespace
+
+void SunoBridge::ensureBrowseServices() {
+    if (albumsService_ || !s_client) {
+        return;
+    }
+    albumsService_ = new vc::suno::SunoAlbumsService(s_client, this);
+    connect(albumsService_, &vc::suno::SunoAlbumsService::sectionChanged, this,
+            &SunoBridge::onAlbumsChanged);
+    connect(albumsService_, &vc::suno::SunoAlbumsService::failed, this,
+            &SunoBridge::onAlbumsChanged);
+
+    hooksService_ = new vc::suno::SunoHooksService(s_client, this);
+    connect(hooksService_, &vc::suno::SunoHooksService::sectionChanged, this,
+            &SunoBridge::onHooksChanged);
+    connect(hooksService_, &vc::suno::SunoHooksService::failed, this,
+            &SunoBridge::onHooksChanged);
+
+    personaService_ = new vc::suno::SunoPersonaService(s_client, this);
+    connect(personaService_, &vc::suno::SunoPersonaService::changed, this,
+            &SunoBridge::onPersonasChanged);
+    connect(personaService_, &vc::suno::SunoPersonaService::failed, this,
+            &SunoBridge::onPersonasChanged);
+
+    stemService_ = new vc::suno::SunoStemService(s_client, this);
+    connect(stemService_, &vc::suno::SunoStemService::changed, this,
+            &SunoBridge::onStemChanged);
+    connect(stemService_, &vc::suno::SunoStemService::failed, this,
+            &SunoBridge::onStemChanged);
+
+    searchService_ = new vc::suno::SunoSearchService(s_client, this);
+    connect(searchService_, &vc::suno::SunoSearchService::changed, this,
+            &SunoBridge::onSearchChanged);
+    connect(searchService_, &vc::suno::SunoSearchService::failed, this,
+            &SunoBridge::onSearchChanged);
+
+    preferencesService_ = new vc::suno::SunoPreferencesService(s_client, this);
+    connect(preferencesService_, &vc::suno::SunoPreferencesService::sectionChanged, this,
+            &SunoBridge::onListenChanged);
+    connect(preferencesService_, &vc::suno::SunoPreferencesService::failed, this,
+            &SunoBridge::onListenChanged);
+
+    freeReadsService_ = new vc::suno::SunoFreeReadsService(s_client, this);
+    connect(freeReadsService_, &vc::suno::SunoFreeReadsService::changed, this,
+            &SunoBridge::onFreeReadsChanged);
+    connect(freeReadsService_, &vc::suno::SunoFreeReadsService::failed, this,
+            &SunoBridge::onFreeReadsChanged);
+
+    coverArtService_ = new vc::suno::SunoCoverArtService(s_client, this);
+    connect(coverArtService_, &vc::suno::SunoCoverArtService::imageChanged, this,
+            &SunoBridge::onCoverArtChanged);
+    connect(coverArtService_, &vc::suno::SunoCoverArtService::failed, this,
+            &SunoBridge::onCoverArtChanged);
+}
+
+void SunoBridge::destroyBrowseServices() {
+    delete albumsService_;
+    albumsService_ = nullptr;
+    delete hooksService_;
+    hooksService_ = nullptr;
+    delete personaService_;
+    personaService_ = nullptr;
+    delete stemService_;
+    stemService_ = nullptr;
+    delete searchService_;
+    searchService_ = nullptr;
+    delete preferencesService_;
+    preferencesService_ = nullptr;
+    delete freeReadsService_;
+    freeReadsService_ = nullptr;
+    delete coverArtService_;
+    coverArtService_ = nullptr;
+
+    albums_.clear();
+    albumsError_.clear();
+    userHooks_.clear();
+    likedHooks_.clear();
+    suggestedHooks_.clear();
+    hooksError_.clear();
+    personas_.clear();
+    personasError_.clear();
+    stemState_.clear();
+    stemError_.clear();
+    searchResults_.clear();
+    searchSuggestions_.clear();
+    searchFeedTitle_.clear();
+    searchError_.clear();
+    listenSummary_.clear();
+    challengeProgress_.clear();
+    listenError_.clear();
+    coverArtSuggestions_.clear();
+    coverArtImage_.clear();
+    coverArtError_.clear();
+    emit albumsChanged();
+    emit hooksChanged();
+    emit personasChanged();
+    emit stemChanged();
+    emit searchChanged();
+    emit listenChanged();
+    emit coverArtChanged();
+}
+
+bool SunoBridge::albumsLoading() const { return albumsService_ && albumsService_->isLoading(); }
+
+bool SunoBridge::hooksLoading() const { return hooksService_ && hooksService_->isLoading(); }
+
+bool SunoBridge::personasLoading() const { return personaService_ && personaService_->isLoading(); }
+
+bool SunoBridge::personaCreating() const { return personaService_ && personaService_->isCreating(); }
+
+bool SunoBridge::stemBusy() const {
+    return stemService_ && (stemService_->isSubmitting() || stemService_->isPolling());
+}
+
+bool SunoBridge::searchLoading() const { return searchService_ && searchService_->isLoading(); }
+
+bool SunoBridge::listenLoading() const {
+    return (preferencesService_ && preferencesService_->isLoading())
+            || (freeReadsService_ && freeReadsService_->isLoading());
+}
+
+bool SunoBridge::coverArtBusy() const { return coverArtService_ && coverArtService_->isLoading(); }
+
+void SunoBridge::onAlbumsChanged() {
+    if (albumsService_) {
+        albums_ = jsonObjectsToVariantList(albumsService_->albums());
+        albumsError_ = albumsService_->failureReason();
+    }
+    emit albumsChanged();
+}
+
+void SunoBridge::onHooksChanged() {
+    if (hooksService_) {
+        userHooks_ = jsonObjectsToVariantList(hooksService_->userHooks());
+        likedHooks_ = jsonObjectsToVariantList(hooksService_->likedHooks());
+        suggestedHooks_ = jsonObjectsToVariantList(hooksService_->suggestedClips());
+        hooksError_ = hooksService_->failureReason();
+    }
+    emit hooksChanged();
+}
+
+void SunoBridge::onPersonasChanged() {
+    if (personaService_) {
+        QVariantList rows;
+        rows.reserve(personaService_->records().size());
+        for (const auto& persona : personaService_->records()) {
+            rows.push_back(toPersonaVariant(persona));
+        }
+        personas_ = std::move(rows);
+        personasError_ = personaService_->failureReason();
+    }
+    emit personasChanged();
+}
+
+void SunoBridge::onStemChanged() {
+    if (stemService_) {
+        stemState_ = toStemVariant(*stemService_);
+        stemError_ = stemService_->failureReason();
+    }
+    emit stemChanged();
+}
+
+void SunoBridge::onSearchChanged() {
+    if (searchService_) {
+        const auto& state = searchService_->state();
+        searchResults_ = jsonArrayToVariantList(state.searchItems);
+        // The suggest feed's inner shape was not captured; its `items` array is
+        // read when present and nothing is invented when it is not.
+        searchSuggestions_ =
+                jsonArrayToVariantList(state.suggestionFeed.value(QStringLiteral("items")).toArray());
+        searchFeedTitle_ = state.searchFeedTitle;
+        searchError_ = state.failureReason;
+    }
+    emit searchChanged();
+}
+
+void SunoBridge::onListenChanged() {
+    if (preferencesService_) {
+        listenSummary_ = jsonToVariantMap(preferencesService_->summary());
+        listenError_ = preferencesService_->failureReason();
+    }
+    emit listenChanged();
+}
+
+void SunoBridge::onFreeReadsChanged() {
+    if (freeReadsService_) {
+        const auto& state = freeReadsService_->state();
+        challengeProgress_ = jsonToVariantMap(state.challengeProgress);
+        QVariantList suggestions;
+        suggestions.reserve(state.coverArtSuggestions.size());
+        for (const auto& suggestion : state.coverArtSuggestions) {
+            QVariantMap row;
+            row[QStringLiteral("slug")] = suggestion.slug;
+            row[QStringLiteral("label")] = jsonToVariantMap(suggestion.label);
+            row[QStringLiteral("prompt")] = jsonToVariantMap(suggestion.prompt);
+            suggestions.push_back(row);
+        }
+        coverArtSuggestions_ = std::move(suggestions);
+    }
+    emit listenChanged();
+    emit coverArtChanged();
+}
+
+void SunoBridge::onCoverArtChanged() {
+    if (coverArtService_) {
+        coverArtImage_ = toCoverArtImageVariant(coverArtService_->image());
+        coverArtError_ = coverArtService_->failureReason();
+    }
+    emit coverArtChanged();
+}
+
+void SunoBridge::refreshAlbums() {
+    ensureBrowseServices();
+    if (albumsService_) {
+        albumsService_->loadAlbums();
+    }
+}
+
+void SunoBridge::refreshHooks() {
+    ensureBrowseServices();
+    if (hooksService_) {
+        hooksService_->loadUserHooks();
+        hooksService_->loadLiked();
+        hooksService_->loadSuggested();
+    }
+}
+
+void SunoBridge::refreshPersonas() {
+    ensureBrowseServices();
+    if (personaService_) {
+        personaService_->loadList();
+    }
+}
+
+void SunoBridge::createPersona(const QString& rootClipId, const QString& voxAudioId,
+                               const QString& name, const QString& description, const bool isPublic,
+                               const double vocalStartS, const double vocalEndS,
+                               const QString& styles, const QStringList& clips) {
+    ensureBrowseServices();
+    if (!personaService_) {
+        return;
+    }
+    vc::suno::SunoPersonaService::CreatePersonaParams params;
+    params.rootClipId = rootClipId;
+    params.voxAudioId = voxAudioId;
+    params.name = name;
+    params.description = description;
+    params.isPublic = isPublic;
+    params.vocalStartS = vocalStartS;
+    params.vocalEndS = vocalEndS;
+    params.userInputStyles = styles;
+    params.clips = clips;
+    personaService_->createPersona(params);
+}
+
+void SunoBridge::submitStem(const QString& clipId, const double vocalStartS,
+                            const double vocalEndS) {
+    ensureBrowseServices();
+    if (stemService_) {
+        stemService_->submit(clipId, vocalStartS, vocalEndS);
+    }
+}
+
+void SunoBridge::pollStem(const QString& processedClipId) {
+    ensureBrowseServices();
+    if (stemService_) {
+        stemService_->poll(processedClipId);
+    }
+}
+
+void SunoBridge::omniSearch(const QString& term, const QString& completionMethod) {
+    ensureBrowseServices();
+    if (searchService_) {
+        searchService_->search(term, completionMethod);
+    }
+}
+
+void SunoBridge::suggestSearch(const QString& term) {
+    ensureBrowseServices();
+    if (searchService_) {
+        // The captured request shape names these sizes; values are the UI's preset.
+        searchService_->suggest(term, 5, 10);
+    }
+}
+
+void SunoBridge::refreshListenCredits() {
+    ensureBrowseServices();
+    if (preferencesService_) {
+        preferencesService_->loadSummary();
+        preferencesService_->loadTasks();
+        preferencesService_->loadRewards();
+        preferencesService_->loadStats();
+        preferencesService_->loadProfile();
+        preferencesService_->loadLeaderboard();
+    }
+    if (freeReadsService_) {
+        freeReadsService_->fetchChallengeProgress();
+    }
+}
+
+void SunoBridge::refreshCoverArtSuggestions() {
+    ensureBrowseServices();
+    if (freeReadsService_) {
+        freeReadsService_->fetchCoverArtSuggestions();
+    }
+}
+
+void SunoBridge::generateCoverArt(const QString& prompt) {
+    ensureBrowseServices();
+    if (coverArtService_) {
+        coverArtService_->generate(prompt);
+    }
 }
 
 } // namespace qml_bridge
